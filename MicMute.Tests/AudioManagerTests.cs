@@ -139,6 +139,86 @@ public class AudioManagerTests
     }
 
     [TestMethod]
+    public void AnEarlierMicIsNotForgottenWhenWindowsCannotSayIfItIsThere()
+    {
+        _audio.Connect("");
+        _windows.Default = _windows.Calls = "B";
+        _audio.Connect("");
+        _a.BreakOpenHandles();
+        _windows.CannotTellIfActive = true;
+        Assert.IsFalse(_audio.SetMute(true));
+        Assert.IsTrue(_audio.MutePending);
+        Assert.IsFalse(_audio.RemuteEarlierMics());
+
+        _windows.CannotTellIfActive = false;
+        Assert.IsTrue(_audio.SetMute(true));
+        Assert.IsTrue(_a.Muted);
+    }
+
+    [TestMethod]
+    public void AMicMutedAtLaunchStaysMutedOnExitOnceAnotherWentLive()
+    {
+        _a.Muted = _b.Muted = true;
+        _windows.Calls = "B";
+        _audio.AdoptMuted = true;
+        _audio.Connect("");
+        _a.Muted = false;
+        _audio.GetMute();
+        _audio.RestoreMutedMics();
+        Assert.IsTrue(_b.Muted);
+    }
+
+    [TestMethod]
+    public void UndeafenRestoresAMicWhoseHandleHadDied()
+    {
+        _audio.Connect("");
+        _windows.Default = _windows.Calls = "B";
+        _audio.Connect("");
+        _a.BreakOpenHandles();
+        _audio.BeginDeafen();
+        Assert.IsTrue(_audio.SetMute(true));
+        Assert.IsTrue(_a.Muted && _b.Muted);
+        Assert.IsTrue(_audio.EndDeafen());
+        Assert.IsFalse(_a.Muted || _b.Muted);
+    }
+
+    [TestMethod]
+    public void UndeafenLeavesAMuteThatAnotherAppMadeMeanwhile()
+    {
+        _audio.Connect("");
+        _audio.BeginDeafen();
+        _audio.SetMute(true);
+        _a.Muted = false;
+        _audio.GetMute();
+        _a.Muted = true; // someone else's
+        _audio.EndDeafen();
+        Assert.IsTrue(_a.Muted);
+
+        _a.Muted = false;
+        _a.IgnoresMute = true;
+        _audio.BeginDeafen();
+        Assert.IsFalse(_audio.SetMute(true));
+        _a.IgnoresMute = false;
+        _a.Muted = true; // someone else's, before the failed deafen is undone
+        _audio.EndDeafen();
+        Assert.IsTrue(_a.Muted);
+    }
+
+    [TestMethod]
+    public void MuteLockWhileDeafenedDoesNotMakeAMutedMicGoLiveLater()
+    {
+        _b.Muted = true;
+        _audio.Connect(Config.AllMics);
+        _audio.BeginDeafen();
+        _audio.SetMute(true);
+        _b.Muted = false; // another app
+        _audio.SetMute(true); // Mute Lock
+        _audio.EndDeafen();
+        Assert.IsFalse(_a.Muted);
+        Assert.IsTrue(_b.Muted, "was muted before the deafen");
+    }
+
+    [TestMethod]
     public void ExitUnmutesOnlyWhatWeMuted()
     {
         _b.Muted = true; // muted on purpose, before MicMute

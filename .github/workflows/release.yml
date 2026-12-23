@@ -119,6 +119,7 @@ jobs:
           SMALL_STATE=''
           SUM_STATE=''
           IS_DRAFT=''
+          FULL_OK=''
           while [ "$attempt" -lt "$RETRY_MAX" ]; do
             attempt=$((attempt+1))
             # Non-fatal gh api so a transient 5xx / rate-limit doesn't kill
@@ -136,6 +137,9 @@ jobs:
               echo "::notice::Release ${TAG} verified: ${PRIMARY_ASSET} + ${SMALL_ASSET} + SHA256SUMS all present, not draft"
               exit 0
             fi
+            if [ "$PRI_STATE" = "uploaded" ] && [ "$SUM_STATE" = "uploaded" ] && [ "$IS_DRAFT" != "true" ]; then
+              FULL_OK=1
+            fi
             echo "Attempt ${attempt}/${RETRY_MAX}: primary=${PRI_STATE:-MISSING} small=${SMALL_STATE:-MISSING} sum=${SUM_STATE:-MISSING} draft=${IS_DRAFT:-?}"
             if [ "$attempt" -lt "$RETRY_MAX" ]; then
               sleep "$RETRY_SLEEP"
@@ -143,7 +147,7 @@ jobs:
           done
           # WinGet only needs the full exe and chains off this run succeeding, so a
           # missing small exe is flagged without holding that up.
-          if [ "$PRI_STATE" = "uploaded" ] && [ "$SUM_STATE" = "uploaded" ] && [ "$IS_DRAFT" != "true" ]; then
+          if [ -n "$FULL_OK" ]; then
             echo "::warning::Release ${TAG} is missing ${SMALL_ASSET} (${SMALL_STATE:-MISSING}); upload it by hand"
             exit 0
           fi

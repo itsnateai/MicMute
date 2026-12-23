@@ -211,6 +211,48 @@ public class TrayAppTests
     });
 
     [TestMethod]
+    public void PickingAMicAgainAfterMutingByHandKeepsItMuted() => Run("", app =>
+    {
+        app.Deafen();
+        app.Pick("B");
+        app.Press(); // live
+        app.Press(); // muted by hand
+        app.Pick("A");
+        app.Deafen();
+        Assert.IsTrue(_a.Muted && app.IconMuted);
+    });
+
+    [TestMethod]
+    public void UndeafenNeverLeavesAnEarlierMicLiveBehindAMutedIcon()
+    {
+        _b.Muted = true;
+        Run("", app =>
+        {
+            app.Deafen();
+            app.Windows.Default = app.Windows.Calls = "B";
+            app.Tick();
+            app.Deafen();
+            Assert.IsTrue(app.IconMuted && _a.Muted && _b.Muted);
+        });
+    }
+
+    [TestMethod]
+    public void TheTooltipSaysSoForAsLongAsAnEarlierMicMayBeLive() => Run("MuteLock=1;OSD_WhileMuted=1", app =>
+    {
+        app.Press();
+        app.Windows.Default = app.Windows.Calls = "B";
+        app.Tick();
+        _a.Muted = false;
+        _a.IgnoresMute = true;
+        app.Tick(3);
+        StringAssert.Contains(app.Tooltip, "may be live");
+        StringAssert.Contains(app.Pinned, "may be live");
+        _a.IgnoresMute = false;
+        app.Tick();
+        Assert.IsFalse(app.Tooltip.Contains("may be live") || app.Pinned.Contains("may be live"));
+    });
+
+    [TestMethod]
     public void AnAbortedDeafenKeepsAnEarlierMuteRequestGoing() => Run("", app =>
     {
         _a.IgnoresMute = true;
