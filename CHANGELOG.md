@@ -4,6 +4,25 @@
 
 All notable changes to MicMute are documented here.
 
+## [2.4.1] - Unreleased
+
+A safety release: MicMute should never let you think you are muted when you aren't.
+
+### Fixed
+- **Undeafen no longer turns on a mic you had muted.** The mic goes back to how it was before you deafened. In push-to-talk it stays off until you hold the key.
+- **A mute that fails is tried again every second** until it works, and the icon shows the mic as live until then. Before, you got one warning and it was up to you.
+- **MicMute says so when Windows won't let it control one of your mics.** Deafen, the icon's tooltip and the on-screen bubble could say everything was muted. If it was your only mic, MicMute said there was no microphone at all.
+- **Mute Lock also covers a mic you used earlier in the session.** Another app could unmute it without MicMute noticing.
+- **Nothing covers a warning that your mic may be live.** "Microphone reinitialised" or a hotkey message could replace it before you read it.
+- **Exit unmutes only the mics MicMute muted.** A mic you muted in Windows while MicMute was running stays muted. With several mics, one could also be left muted after exit.
+- **Start unmuted, and "remember last", now apply to every mic** when more than one is controlled.
+- **The push-to-talk key works again after another app mutes you** while the mic was held open by clicking the tray icon.
+- A quick second press of the hotkey in a full-screen game is no longer missed.
+- Volume now also applies to 32-bit .wav files. Compressed .wav files, and files over 20 MB, still play at their own volume.
+
+### Changed
+- Push-to-talk no longer writes to the settings file on every key press when Start is set to "remember last".
+
 ## [2.4.0] - 2026-12-23
 
 ### Fixed

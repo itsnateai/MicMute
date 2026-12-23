@@ -23,6 +23,7 @@ internal sealed class TrayApp : Form
     private bool _muted;
     private bool _deafened;
     private bool _speakerWasMuted;
+    private bool _mutedBeforeDeafen;
     private bool _lockDebounce;
     private bool _flashing;
     private int _flashCount;
@@ -76,6 +77,7 @@ internal sealed class TrayApp : Form
     private bool _muteOnReconnect;
     private int _muteLockFightBackFails;
     private bool _muteLockFightBackTooltipShown;
+    private bool _earlierMicWarned;
 
     private bool _disposed;
     private bool _shuttingDown;
@@ -83,7 +85,9 @@ internal sealed class TrayApp : Form
     // Static weak reference for AppDomain.ProcessExit best-effort cleanup (A2-F08).
     private static WeakReference<TrayApp> _liveInstance;
 
-    public TrayApp()
+    public TrayApp() : this(new Config(), new AudioManager()) { }
+
+    internal TrayApp(Config config, AudioManager audio)
     {
         // Hidden window — no taskbar presence
         ShowInTaskbar = false;
@@ -92,7 +96,7 @@ internal sealed class TrayApp : Form
         Opacity = 0;
         Size = Size.Empty;
 
-        _config = new Config();
+        _config = config;
         _config.Load();
 
         // Lock in the window-chrome theme BEFORE any class with a static GDI
@@ -102,7 +106,12 @@ internal sealed class TrayApp : Form
         // Settings dialog auto-restarts when the user changes this pin.
         Theme.Initialize(Theme.ResolveIsDark(_config.ThemeMode));
 
-        _audio = new AudioManager();
+        _audio = audio;
+        // Unmuting on exit covers a mic that was already muted at launch, because
+        // a shutdown while muted looks the same. With every mic under control some
+        // may be muted on purpose, so there we want a sign that it was us.
+        _audio.AdoptMuted = _config.DeviceId != Config.AllMics
+            || StartupMute(_config.Mode, _config.StartMuted, _config.LastMuteState) == true;
 
         // Load icons
         LoadIcons();
@@ -120,8 +129,7 @@ internal sealed class TrayApp : Form
         else
         {
             // No mic yet: honour the startup preference when one is plugged in.
-            _muteOnReconnect = _config.StartMuted == "yes"
-                || (_config.StartMuted == "last" && _config.LastMuteState);
+            _muteOnReconnect = StartupMute(_config.Mode, _config.StartMuted, _config.LastMuteState) == true;
         }
 
         // Tray icon. Win11 tray-icon hygiene:
@@ -205,14 +213,18 @@ internal sealed class TrayApp : Form
             throw;
         }
 
-        // Show notification if no mic found
-        if (!hasAudio)
+        // Anything that may be live comes first.
+        if (_audio.MutePending)
         {
-            ShowTimedTooltip("No microphone detected.\nPlug one in \u2014 MicMute will auto-detect it.", 5000);
+            WarnStillLive();
         }
         else if (_audio.UncontrolledNames != "")
         {
             WarnUncontrolled();
+        }
+        else if (!hasAudio)
+        {
+            ShowTimedTooltip("No microphone detected.\nPlug one in \u2014 MicMute will auto-detect it.", 5000);
         }
         else if (_audio.UsingFallback)
         {
@@ -462,7 +474,8 @@ internal sealed class TrayApp : Form
         string modeName = _config.Mode == "push-to-talk" ? " [PTT]" : "";
         string suffix = _deafened ? " [DEAFENED]" : "";
         string combined = modeName + suffix;
-        _cachedTooltipMuted = "MicMute v" + Config.Version + " \u2014 Mic: MUTED" + combined;
+        _cachedTooltipMuted = "MicMute v" + Config.Version
+            + (_audio.UncontrolledNames == "" ? " \u2014 Mic: MUTED" : " \u2014 MUTED, but a mic may be live") + combined;
         _cachedTooltipActive = "MicMute v" + Config.Version + " \u2014 Mic: Active" + combined;
         _tooltipDirty = false;
     }
@@ -520,7 +533,8 @@ internal sealed class TrayApp : Form
         if (_pttStickyUnmuted && !_muted) // deafen can mute it meanwhile
             _osdForm?.SetPinned("PTT \u2014 mic listening", isMuted: false);
         else if (_config.OsdWhileMuted && _muted && _audio.HasEndpoint)
-            _osdForm?.SetPinned("Mic Muted", isMuted: true);
+            _osdForm?.SetPinned(_audio.UncontrolledNames == "" ? "Mic Muted"
+                : "Mic Muted, except " + Shorten(_audio.UncontrolledNames), isMuted: true);
         else
             _osdForm?.SetPinned(null, isMuted: false);
     }
@@ -533,21 +547,27 @@ internal sealed class TrayApp : Form
     /// </summary>
     private MicLink ConnectMic(bool reopen = false, bool picked = false, bool announce = false)
     {
-        _connectMuteFailed = false;
         bool hadMic = _audio.HasEndpoint;
-        bool wantMuted = hadMic ? _muted : _muteOnReconnect;
+        bool wantMuted = hadMic ? _muted || _audio.MutePending : _muteOnReconnect;
 
         string uncontrolledBefore = _audio.UncontrolledNames;
         var link = _audio.Connect(_config.DeviceId, reopen, dropOthers: picked);
         if (_audio.UncontrolledNames != uncontrolledBefore)
+        {
+            _tooltipDirty = true;
+            SyncTrayIcon();
             WarnUncontrolled();
+        }
         if (link == MicLink.None)
         {
             OnMicLost(hadMic, wantMuted);
             return link;
         }
         if (link == MicLink.Unchanged && !reopen)
+        {
+            RetryMute();
             return link;
+        }
 
         // Push-to-talk: live only while the key is held (or sticky is on).
         // Toggle: carry "muted" over to the new mic, but never unmute one.
@@ -558,37 +578,58 @@ internal sealed class TrayApp : Form
         else if (ptt)
             wantMuted = true;
 
-        bool applied = !(ptt || wantMuted) || _audio.SetMute(wantMuted);
-        _muted = _audio.GetMute() ?? wantMuted;
+        if (ptt || wantMuted)
+            _audio.SetMute(wantMuted);
+        _muted = _audio.GetMute() ?? false; // never claim a mute we can't confirm
         _micSearchTicks = 0;
         _muteOnReconnect = false;
         SyncTrayIcon();
         EnsureMainHotkey();
 
-        if (!applied && wantMuted)
-        {
-            _connectMuteFailed = true;
-            Log.Error("Couldn't mute the new microphone — it may be hot");
-            ShowTimedTooltip("\u26a0 Couldn't mute " + ShortMicName() + ".\nMic may be live \u2014 check Windows.", 8000);
-        }
+        if (_audio.MutePending)
+            WarnStillLive();
         else if (announce && link == MicLink.Changed)
-        {
             AnnounceMic(hadMic);
-        }
         return link;
     }
 
-    // The last ConnectMic couldn't mute the mic and is warning about it. Callers
-    // must not cover that warning with a success message.
-    private bool _connectMuteFailed;
+    // A mute that didn't take is tried again every second until it does.
+    private void RetryMute()
+    {
+        if (!_audio.MutePending || !_audio.SetMute(true))
+            return;
+        _muted = true;
+        RememberMute();
+        SyncTrayIcon();
+        Log.Info("A mute that had failed has now worked");
+        if (_audio.UncontrolledNames != "")
+            WarnUncontrolled();
+        else
+            ShowTimedTooltip("The microphone is muted now.", 3000);
+    }
+
+    // Don't follow this or WarnUncontrolled with a success message.
+    private void WarnStillLive()
+    {
+        Log.Error($"Couldn't mute '{_audio.TargetNames}' — it may be live; retrying");
+        ShowLiveWarning("\u26a0 Couldn't mute " + ShortMicName() + ".\nIt may be live. MicMute will keep trying.");
+    }
 
     // A mic we should mute but can't open must never be passed over silently.
     private void WarnUncontrolled()
     {
-        string names = _audio.UncontrolledNames;
-        if (names == "") return;
-        if (names.Length > 60) names = names[..57] + "\u2026";
-        ShowTimedTooltip("\u26a0 MicMute can't mute " + names + ".\nIt may be live \u2014 check Windows.", 8000);
+        if (_audio.UncontrolledNames == "") return;
+        ShowLiveWarning("\u26a0 MicMute can't mute " + Shorten(_audio.UncontrolledNames) + ".\nIt may be live \u2014 check Windows.");
+    }
+
+    private static string Shorten(string name) => name.Length > 60 ? name[..57] + "\u2026" : name;
+
+    // Push-to-talk always starts muted, so there is nothing to remember, and saving
+    // would write to disk on every key press.
+    private void RememberMute()
+    {
+        if (_config.Mode != "push-to-talk")
+            _config.SaveLastMuteState(_muted);
     }
 
     /// <summary>Live mute state of the right mic, reconnecting if needed. Null if there is no mic.</summary>
@@ -606,7 +647,7 @@ internal sealed class TrayApp : Form
             return null;
         muted = _audio.GetMute();
         if (muted == null)
-            OnMicLost(hadMic: true, wasMuted: _muted); // still unreadable: say so, don't show a stale icon
+            OnMicLost(hadMic: true, wasMuted: _muted || _audio.MutePending); // still unreadable: say so, don't show a stale icon
         return muted;
     }
 
@@ -626,13 +667,16 @@ internal sealed class TrayApp : Form
         // deafen flag so the tooltip doesn't contradict itself.
         if (_deafened)
         {
-            AudioManager.SetSpeakerMute(_speakerWasMuted);
+            _audio.SetSpeakerMute(_speakerWasMuted);
             _deafened = false;
             _tooltipDirty = true;
         }
 
         SyncTrayIcon();
-        ShowTimedTooltip("Microphone disconnected.\nWill auto-reconnect when available.", 5000);
+        if (_audio.UncontrolledNames != "")
+            WarnUncontrolled(); // it's still there, we just can't open it
+        else
+            ShowTimedTooltip("Microphone disconnected.\nWill auto-reconnect when available.", 5000);
     }
 
     private void AnnounceMic(bool hadMic)
@@ -653,8 +697,7 @@ internal sealed class TrayApp : Form
     {
         if (_config.DeviceId == Config.AllMics)
             return "all microphones";
-        string name = _audio.TargetNames;
-        return name.Length > 60 ? name[..57] + "\u2026" : name;
+        return Shorten(_audio.TargetNames);
     }
 
     // Push-to-talk polling stops itself when the mic goes away, so it has to be
@@ -674,24 +717,33 @@ internal sealed class TrayApp : Form
     {
         // Flip what Windows reports, not what we remember: another app may have
         // changed it since the last sync.
+        // If a mute is still failing, the icon shows live and this press means "mute",
+        // even if the retry inside RefreshMic gets there first.
+        bool stillTryingToMute = _audio.MutePending && !_muted;
         bool? current = RefreshMic();
         if (current == null)
         {
-            ShowTimedTooltip("No microphone available.\nTry Tray \u2192 Reinit Mic.", 5000);
+            if (_audio.UncontrolledNames != "")
+                WarnUncontrolled();
+            else
+                ShowTimedTooltip("No microphone available.\nTry Tray \u2192 Reinit Mic.", 5000);
             return;
         }
 
-        bool newState = !current.Value;
+        bool newState = stillTryingToMute || !current.Value;
         if (!_audio.SetMute(newState))
         {
-            _muted = _audio.GetMute() ?? _muted;
+            _muted = _audio.GetMute() ?? false;
             SyncTrayIcon();
-            ShowTimedTooltip("Couldn't " + (newState ? "mute" : "unmute") + " the microphone.\nTry Tray \u2192 Reinit Mic.", 5000);
+            if (newState)
+                WarnStillLive();
+            else
+                ShowTimedTooltip("Couldn't unmute the microphone.\nTry Tray \u2192 Reinit Mic.", 5000);
             return;
         }
 
         _muted = newState;
-        _config.SaveLastMuteState(_muted);
+        RememberMute();
         SyncTrayIcon();
         ShowOsd();
         PlayFeedback();
@@ -714,7 +766,7 @@ internal sealed class TrayApp : Form
         bool changed = _muted != muted;
         if (!_audio.SetMute(muted))
         {
-            _muted = _audio.GetMute() ?? _muted;
+            _muted = _audio.GetMute() ?? false;
             SyncTrayIcon();
             return false;
         }
@@ -722,7 +774,7 @@ internal sealed class TrayApp : Form
             return true;
 
         _muted = muted;
-        _config.SaveLastMuteState(_muted);
+        RememberMute();
         SyncTrayIcon();
 
         if (!quiet)
@@ -852,6 +904,13 @@ internal sealed class TrayApp : Form
                 return;
 
             bool externalMuted = currentMute.Value;
+            if (_config.MuteLock && _muted && externalMuted)
+            {
+                bool held = _audio.RemuteEarlierMics();
+                if (!held && !_earlierMicWarned)
+                    ShowTimedTooltip("\u26a0 A mic you used earlier was unmuted and MicMute\ncouldn't mute it again. It may be live.", 8000);
+                _earlierMicWarned = !held;
+            }
             if (externalMuted != _muted)
             {
                 if (_config.MuteLock)
@@ -876,7 +935,7 @@ internal sealed class TrayApp : Form
                         // Here we successfully fought back to _muted. If _muted is true
                         // and sticky was set, sticky-unmuted is a lie.
                         if (_pttStickyUnmuted && _muted)
-                            ClearStickyPttOverride();
+                            EndStickyPtt();
                     }
                     else
                     {
@@ -895,8 +954,14 @@ internal sealed class TrayApp : Form
                         {
                             _muteLockFightBackTooltipShown = true;
                             ShowTimedTooltip(
-                                "\u26a0 MicMute couldn't keep your mic muted \u2014 mic may be live.\nTray \u2192 Reinit Mic.",
+                                _muted
+                                    ? "\u26a0 MicMute couldn't keep your mic muted. It may be live.\nMicMute will keep trying."
+                                    : "MicMute couldn't keep your mic unmuted.\nTry Tray \u2192 Reinit Mic.",
                                 8000);
+                            // Show what the mic is really doing. A failed mute stays
+                            // pending, so it is still retried from here on.
+                            _muted = externalMuted;
+                            SyncTrayIcon();
                             FlashIcon();
                         }
 
@@ -905,7 +970,7 @@ internal sealed class TrayApp : Form
                         // that's now a lie — clear the sticky context so the OSD stops
                         // claiming the mic is listening.
                         if (_pttStickyUnmuted && externalMuted)
-                            ClearStickyPttOverride();
+                            EndStickyPtt();
                     }
                 }
                 else
@@ -918,7 +983,7 @@ internal sealed class TrayApp : Form
                     // state. If sticky PTT says we're unmuted but the mic is now muted,
                     // the OSD is lying — clear the sticky flag so the user sees truth.
                     if (_pttStickyUnmuted && externalMuted)
-                        ClearStickyPttOverride();
+                        EndStickyPtt();
                 }
             }
             else
@@ -1094,14 +1159,6 @@ internal sealed class TrayApp : Form
     // the one that works when the game runs as administrator. Whichever sees a
     // press first claims it, so one press never toggles twice.
 
-    private sealed class HotkeyWatch(uint vk, uint mods)
-    {
-        public readonly uint Vk = vk;
-        public readonly uint Mods = mods;
-        public bool Down;
-        public bool Claimed;
-    }
-
     private HotkeyWatch _mainWatch;
     private HotkeyWatch _deafenWatch;
     private System.Windows.Forms.Timer _fullscreenTimer;
@@ -1127,11 +1184,7 @@ internal sealed class TrayApp : Form
         }
         // A key already held when we start isn't a new press.
         foreach (var watch in new[] { _mainWatch, _deafenWatch })
-        {
-            if (watch == null) continue;
-            watch.Down = IsDown(watch.Vk);
-            watch.Claimed = watch.Down;
-        }
+            watch?.StartPolling(IsDown(watch.Vk));
         _fullscreenTimer.Start();
     }
 
@@ -1152,32 +1205,12 @@ internal sealed class TrayApp : Form
 
     private static bool IsDown(uint vk) => (NativeMethods.GetAsyncKeyState((int)vk) & 0x8000) != 0;
 
-    private static bool SawNewPress(HotkeyWatch watch)
-    {
-        if (watch == null) return false;
-        bool wasDown = watch.Down;
-        watch.Down = IsDown(watch.Vk);
-        if (!watch.Down)
-        {
-            watch.Claimed = false;
-            return false;
-        }
-        if (wasDown || watch.Claimed || !ModifiersMatch(watch.Mods, watch.Vk))
-            return false;
-        watch.Claimed = true;
-        return true;
-    }
+    private static bool SawNewPress(HotkeyWatch watch) =>
+        watch != null && watch.Poll(IsDown(watch.Vk), () => ModifiersMatch(watch.Mods, watch.Vk));
 
     // Called for a registered-hotkey press. False if the poll already handled it.
-    private bool ClaimPress(HotkeyWatch watch)
-    {
-        if (watch == null || _fullscreenTimer is not { Enabled: true })
-            return true;
-        if (watch.Claimed)
-            return false;
-        watch.Claimed = true;
-        return true;
-    }
+    private bool ClaimPress(HotkeyWatch watch) =>
+        watch == null || _fullscreenTimer is not { Enabled: true } || watch.Hotkey();
 
     // ── Push-to-Talk (polling path) ──────────────────────────────────────
     // PTT mode always uses continuous GetAsyncKeyState polling — no
@@ -1355,32 +1388,45 @@ internal sealed class TrayApp : Form
 
     private void ToggleDeafen()
     {
-        if (!_audio.HasEndpoint)
-            return;
-
         if (!_deafened)
         {
+            // Make sure it's the right mic, and note its state so undeafen can restore it.
+            bool? current = RefreshMic();
+            if (current == null)
+            {
+                if (_audio.UncontrolledNames != "")
+                    WarnUncontrolled();
+                else
+                    ShowTimedTooltip("No microphone available \u2014 deafen aborted.\nTry Tray \u2192 Reinit Mic.", 5000);
+                return;
+            }
+            _mutedBeforeDeafen = current.Value;
+
             // Enter deafen — CRITICAL: if the mic-mute step fails, ABORT.
             // We must never show "DEAFENED — mic + speakers muted" while the
             // mic is actually live. Speaker-mute is skipped and _deafened stays
             // false so the tooltip tells the truth and the user can retry.
-            try { _speakerWasMuted = AudioManager.GetSpeakerMute(); }
+            try { _speakerWasMuted = _audio.GetSpeakerMute(); }
             catch (Exception ex) { Log.Warn("GetSpeakerMute failed, assuming unmuted: " + ex.Message); _speakerWasMuted = false; }
 
             if (!SetMuteState(true))
             {
+                _audio.CancelPendingMute(); // aborted means nothing changes later either
                 Log.Error("Deafen aborted: mic mute failed — NOT muting speakers, NOT setting deafen flag");
                 ShowTimedTooltip(
                     "Couldn't mute microphone \u2014 deafen aborted.\nTry Tray \u2192 Reinit Mic.", 5000);
                 return;
             }
 
-            bool speakersMuted = AudioManager.SetSpeakerMute(true);
+            bool speakersMuted = _audio.SetSpeakerMute(true);
 
             _deafened = true;
             _tooltipDirty = true;
             SetTrayIcon();
-            ShowTimedTooltip(speakersMuted
+            if (_audio.UncontrolledNames != "")
+                ShowLiveWarning("\u26a0 Deafened, but MicMute can't mute " + Shorten(_audio.UncontrolledNames)
+                    + ".\nIt may be live \u2014 check Windows.");
+            else ShowTimedTooltip(speakersMuted
                 ? "DEAFENED \u2014 mic + speakers muted"
                 : "Mic muted, but the speakers couldn't be muted.", speakersMuted ? 3000 : 5000);
         }
@@ -1388,15 +1434,23 @@ internal sealed class TrayApp : Form
         {
             // Exit deafen — best-effort. If mic-unmute fails the user still
             // wants speakers restored, and they'll see a warning about the mic.
-            bool micUnmuted = SetMuteState(false);
-            try { AudioManager.SetSpeakerMute(_speakerWasMuted); }
+            // The mic goes back to how it was: one that was muted stays muted, and
+            // push-to-talk is only live while the key is held or sticky is on.
+            bool micOk = true;
+            if (_config.Mode == "push-to-talk")
+                micOk = SetMuteState(!(_pttUniversalDown || _pttStickyUnmuted), true);
+            else if (!_mutedBeforeDeafen)
+                micOk = SetMuteState(false);
+            try { _audio.SetSpeakerMute(_speakerWasMuted); }
             catch (Exception ex) { Log.Error("SetSpeakerMute restore failed during deafen-exit", ex); }
 
             _deafened = false;
             _tooltipDirty = true;
             SetTrayIcon();
-            if (micUnmuted)
-                ShowTimedTooltip("Undeafened \u2014 audio restored", 3000);
+            if (_audio.MutePending)
+                WarnStillLive();
+            else if (micOk)
+                ShowTimedTooltip(_muted ? "Undeafened \u2014 mic still muted" : "Undeafened \u2014 audio restored", 3000);
             else
                 ShowTimedTooltip(
                     "Undeafened, but microphone unmute failed.\nTry Tray \u2192 Reinit Mic.", 5000);
@@ -1634,8 +1688,13 @@ internal sealed class TrayApp : Form
         if (!_config.Save())
             ShowTimedTooltip("Mic source changed, but settings couldn't be saved.\nCheck permissions on MicMute.ini.", 4000);
 
-        if (link == MicLink.None || _connectMuteFailed)
+        if (link == MicLink.None)
             return;
+        if (_audio.MutePending)
+        {
+            WarnStillLive();
+            return;
+        }
         if (_audio.UsingFallback || _audio.UncontrolledNames != "")
         {
             AnnounceMic(hadMic: true);
@@ -1655,56 +1714,40 @@ internal sealed class TrayApp : Form
 
     private void ReinitMic()
     {
-        if (ConnectMic(reopen: true) == MicLink.None)
-            ShowTimedTooltip("No microphone found.", 5000);
-        else if (_audio.UncontrolledNames != "")
+        var link = ConnectMic(reopen: true);
+        if (_audio.UncontrolledNames != "")
             WarnUncontrolled();
-        else if (!_connectMuteFailed)
+        else if (link == MicLink.None)
+            ShowTimedTooltip("No microphone found.", 5000);
+        else if (!_audio.MutePending) // ConnectMic has already warned about that
             ShowTimedTooltip("Microphone reinitialised.", 3000);
     }
 
     // ── Startup Mute Preference ──────────────────────────────────────────
 
+    /// <summary>What to do with the mic at launch. Null means leave it as it is.</summary>
+    internal static bool? StartupMute(string mode, string startMuted, bool lastMuted)
+    {
+        // Push-to-talk is off until the key is held, whatever the preference says.
+        if (mode == "push-to-talk") return true;
+        return startMuted switch
+        {
+            "yes" => true,
+            "unmuted" => false,
+            "last" => lastMuted,
+            _ => null,
+        };
+    }
+
     private void ApplyStartupMutePreference()
     {
-        // Attempt the startup state change, then re-read from the device so
-        // the UI doesn't claim a mute state the hardware didn't actually
-        // accept (rare, but possible on a device that's initialized but
-        // flaky). Sync timer will eventually correct on its own; this keeps
-        // the tray/OSD consistent from the first frame.
-        bool targetKnown = true;
-        bool target = _muted;
-
-        switch (_config.StartMuted)
-        {
-            case "yes" when !_muted:
-                target = true;
-                break;
-            case "unmuted" when _muted:
-                target = false;
-                break;
-            case "last" when _config.LastMuteState != _muted:
-                target = _config.LastMuteState;
-                break;
-            default:
-                // PTT mode implies mic-off-until-held. Without an explicit
-                // StartMuted preference, a hot mic at launch means the first
-                // PTT press is an invisible no-op (SetMuteState short-circuits
-                // on already-unmuted). Force-mute so PTT behaves from frame 1.
-                if (_config.Mode == "push-to-talk" && !_muted)
-                    target = true;
-                else
-                    targetKnown = false;
-                break;
-        }
-
-        if (!targetKnown)
+        bool? want = StartupMute(_config.Mode, _config.StartMuted, _config.LastMuteState);
+        if (want == null)
             return;
-
-        if (_audio.SetMute(target))
-            _muted = target;
-        else
-            _muted = _audio.GetMute() ?? _muted;
+        // Written even if it looks right already: with several mics, "not all muted"
+        // still leaves some that are. Then show what the hardware actually did.
+        _audio.SetMute(want.Value);
+        _muted = _audio.GetMute() ?? false;
     }
 
     // ── Dialogs ──────────────────────────────────────────────────────────
@@ -1931,7 +1974,30 @@ internal sealed class TrayApp : Form
         UpdatePinnedBubble();
     }
 
+    // Something else muted the mic while sticky was on: back to the hotkey, which
+    // sticky had paused.
+    private void EndStickyPtt()
+    {
+        ClearStickyPttOverride();
+        EnsureMainHotkey();
+    }
+
     // ── Timed Notification ────────────────────────────────────────────────
+
+    private const int LiveWarningMs = 8000;
+    private string _liveWarning = "";
+    private long _liveWarningUntil;
+
+    /// <summary>
+    /// Warn that a mic may be live. Other messages can't replace this while it is
+    /// up; they are added below it.
+    /// </summary>
+    private void ShowLiveWarning(string text)
+    {
+        _liveWarning = text;
+        _liveWarningUntil = Environment.TickCount64 + LiveWarningMs;
+        _osdForm?.ShowNotification(text, _muted, LiveWarningMs);
+    }
 
     private void ShowTimedTooltip(string text, int durationMs)
     {
@@ -1940,6 +2006,12 @@ internal sealed class TrayApp : Form
         // conflict, mic disconnected, startup errors) need longer than
         // the 3s cap that used to be here.
         // Null-guard: _osdForm may not exist yet during early ctor paths.
+        if (Environment.TickCount64 < _liveWarningUntil
+            && (_audio.MutePending || _audio.UncontrolledNames != ""))
+        {
+            text = _liveWarning + "\n" + text;
+            durationMs = LiveWarningMs;
+        }
         _osdForm?.ShowNotification(text, _muted, durationMs);
     }
 
@@ -1964,12 +2036,10 @@ internal sealed class TrayApp : Form
         // Unmute on exit (F-10) + restore speakers if deafened (F-20)
         if (_deafened)
         {
-            try { AudioManager.SetSpeakerMute(_speakerWasMuted); }
+            try { _audio.SetSpeakerMute(_speakerWasMuted); }
             catch (Exception ex) { Log.Warn("SetSpeakerMute restore on exit failed: " + ex.Message); }
         }
 
-        if (_audio.HasEndpoint && _muted)
-            _audio.SetMute(false);
         _audio.RestoreMutedMics();
 
         Application.Exit();

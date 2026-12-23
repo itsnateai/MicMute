@@ -25,7 +25,7 @@ internal static class Tones
             byte[] scaled = ScaleWav(File.ReadAllBytes(path), volumePercent);
             if (scaled != null)
                 return PlayFromMemory(scaled);
-            Log.Warn($"Sound volume can't be applied to '{path}' (not plain PCM); playing it as is");
+            Log.Warn($"Sound volume can't be applied to '{path}' (compressed); playing it as is");
         }
         return NativeMethods.PlaySound(path, 0,
             NativeMethods.SND_FILENAME | NativeMethods.SND_ASYNC | NativeMethods.SND_NODEFAULT);
@@ -71,8 +71,8 @@ internal static class Tones
     }
 
     /// <summary>
-    /// Copy of a PCM .wav with its samples scaled. Null if it isn't 8, 16 or
-    /// 24-bit PCM, or is malformed.
+    /// Copy of a PCM .wav with its samples scaled. Null if it is
+    /// compressed or malformed.
     /// </summary>
     internal static byte[] ScaleWav(byte[] wav, int volumePercent)
     {
@@ -80,6 +80,7 @@ internal static class Tones
             return null;
 
         int bits = 0;
+        bool isFloat = false;
         long pos = 12;
         while (pos + 8 <= wav.Length)
         {
@@ -94,15 +95,16 @@ internal static class Tones
                 // WAVE_FORMAT_EXTENSIBLE keeps the real format in its sub-format GUID.
                 if (format == 0xFFFE && size >= 26 && body + 26 <= wav.Length)
                     format = BitConverter.ToUInt16(wav, body + 24);
-                if (format != 1) return null;
+                if (format is not (1 or 3)) return null; // PCM or float
+                isFloat = format == 3;
                 bits = BitConverter.ToUInt16(wav, body + 14);
             }
             else if (id.SequenceEqual("data"u8))
             {
-                if (bits is not (8 or 16 or 24)) return null;
+                if (isFloat ? bits != 32 : bits is not (8 or 16 or 24 or 32)) return null;
                 var result = (byte[])wav.Clone();
                 int end = (int)Math.Min(wav.Length, body + (long)size);
-                Scale(result, body, end, bits, Gain(volumePercent));
+                Scale(result, body, end, bits, isFloat, Gain(volumePercent));
                 // PlaySound trusts these sizes when playing from memory, so a file
                 // that overstates them would make it read past the buffer.
                 BitConverter.TryWriteBytes(result.AsSpan(4), (uint)(result.Length - 8));
@@ -114,12 +116,20 @@ internal static class Tones
         return null;
     }
 
-    private static void Scale(byte[] b, int start, int end, int bits, double gain)
+    private static void Scale(byte[] b, int start, int end, int bits, bool isFloat, double gain)
     {
         int step = bits / 8;
         for (int i = start; i + step <= end; i += step)
         {
-            if (bits == 8)
+            if (isFloat)
+            {
+                BitConverter.TryWriteBytes(b.AsSpan(i), (float)(BitConverter.ToSingle(b, i) * gain));
+            }
+            else if (bits == 32)
+            {
+                BitConverter.TryWriteBytes(b.AsSpan(i), (int)(BitConverter.ToInt32(b, i) * gain));
+            }
+            else if (bits == 8)
             {
                 b[i] = (byte)(128 + (int)((b[i] - 128) * gain)); // 8-bit WAV is unsigned
             }

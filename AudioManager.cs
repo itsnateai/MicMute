@@ -52,18 +52,24 @@ internal sealed class AudioManager : IDisposable
     private sealed class Endpoint
     {
         public string Id;
-        public string Name;
-        public nint Volume;
+        public IMicHandle Mic;
         public bool IsTarget;
         public bool LastMuted;
         public bool MutedByUs; // it was live when we muted it
+        public bool WriteFailureLogged;
+        public string Name => Mic.Name;
     }
 
+    private readonly IMicSystem _system;
     private List<Endpoint> _endpoints = new();
+
+    public AudioManager() : this(new CoreAudioMics()) { }
+    internal AudioManager(IMicSystem system) => _system = system;
 
     // Mics we muted and then stopped controlling. Unmuted again on exit.
     private readonly HashSet<string> _restoreOnExit = new();
 
+    private bool _connectedBefore;
     private bool _connectFailureLogged;
     private bool _disposed;
 
@@ -72,7 +78,22 @@ internal sealed class AudioManager : IDisposable
     /// <summary>True when the chosen mic is missing and the Windows default is standing in.</summary>
     public bool UsingFallback { get; private set; }
 
-    /// <summary>Names of mics we should control but can't open. They may be live. Empty if none.</summary>
+    /// <summary>
+    /// The user wants to be muted but the last attempt didn't take, so a mic may be
+    /// live. Stays set until a mute works or the user asks to be unmuted.
+    /// </summary>
+    public bool MutePending { get; private set; }
+
+    /// <summary>
+    /// A mic that is already muted when we first connect was muted by us in an
+    /// earlier session that never got to unmute it (shutdown, crash).
+    /// </summary>
+    public bool AdoptMuted { get; set; }
+
+    /// <summary>
+    /// Names of mics we should control but can't open. They may be live. Empty if
+    /// none. Describes the last Connect, so it is still set when no mic could be opened.
+    /// </summary>
     public string UncontrolledNames { get; private set; } = "";
 
     /// <summary>Names of the mics currently in charge, for notifications.</summary>
@@ -108,78 +129,77 @@ internal sealed class AudioManager : IDisposable
         // Allow re-initialization even after Dispose (e.g. device hotplug)
         _disposed = false;
 
-        nint pEnum = CreateEnumerator(out int hr);
-        if (pEnum == 0)
-            return ConnectFailed($"CoCreateInstance failed, hr=0x{hr:X8}");
-
-        try
+        using var session = _system.Open();
+        if (session == null)
         {
-            bool chosenActive = !string.IsNullOrEmpty(deviceId) && deviceId != Config.AllMics && IsActive(pEnum, deviceId);
-            bool all = deviceId == Config.AllMics;
-            var ids = all
-                ? GetActiveIds(pEnum)
-                : PickTargets(deviceId, chosenActive,
-                    GetDefaultId(pEnum, ROLE_CONSOLE), GetDefaultId(pEnum, ROLE_COMMUNICATIONS));
-
-            var previous = _endpoints;
-            var oldTargets = previous.Where(e => e.IsTarget).Select(e => e.Id).ToHashSet();
-
-            var next = new List<Endpoint>();
-            var uncontrolled = new List<string>();
-            foreach (string id in ids)
-            {
-                var ep = (reopen ? null : previous.Find(e => e.Id == id)) ?? Open(pEnum, id);
-                if (ep == null)
-                {
-                    uncontrolled.Add(GetName(pEnum, id));
-                    continue;
-                }
-                ep.IsTarget = true;
-                next.Add(ep);
-            }
-
-            if (next.Count == 0)
-                return ConnectFailed("no active microphone");
-
-            foreach (var old in previous)
-            {
-                if (next.Exists(e => e.Id == old.Id)) continue;
-                var ep = dropOthers ? null : reopen ? Open(pEnum, old.Id) : old;
-                if (ep == null)
-                {
-                    if (old.MutedByUs) _restoreOnExit.Add(old.Id);
-                    continue;
-                }
-                ep.IsTarget = false;
-                next.Add(ep);
-            }
-
-            foreach (var old in previous)
-                if (!next.Contains(old)) Marshal.Release(old.Volume);
-            foreach (var ep in next)
-            {
-                // A reopened mic is a new object; keep the fact that we muted it.
-                bool ours = _restoreOnExit.Remove(ep.Id)
-                    || previous.Exists(e => e.Id == ep.Id && e.MutedByUs);
-                ep.MutedByUs = ours && ep.LastMuted;
-            }
-
-            string names = string.Join(" + ", uncontrolled);
-            if (names != UncontrolledNames && names != "")
-                Log.Warn($"Can't control '{names}'; it may be live");
-            UncontrolledNames = names;
-
-            _endpoints = next;
-            _connectFailureLogged = false;
-            UsingFallback = !string.IsNullOrEmpty(deviceId) && !all && !chosenActive;
-
-            return oldTargets.SetEquals(next.Where(e => e.IsTarget).Select(e => e.Id))
-                ? MicLink.Unchanged : MicLink.Changed;
+            UncontrolledNames = "";
+            return ConnectFailed("Windows audio isn't available");
         }
-        finally
+
+        bool all = deviceId == Config.AllMics;
+        bool chosenActive = !string.IsNullOrEmpty(deviceId) && !all && session.IsActive(deviceId);
+        var ids = all
+            ? session.GetActiveIds()
+            : PickTargets(deviceId, chosenActive,
+                session.GetDefaultId(ROLE_CONSOLE), session.GetDefaultId(ROLE_COMMUNICATIONS));
+
+        var previous = _endpoints;
+        var oldTargets = previous.Where(e => e.IsTarget).Select(e => e.Id).ToHashSet();
+
+        var next = new List<Endpoint>();
+        var uncontrolled = new List<string>();
+        foreach (string id in ids)
         {
-            Marshal.Release(pEnum);
+            var ep = (reopen ? null : previous.Find(e => e.Id == id)) ?? Open(session, id);
+            if (ep == null)
+            {
+                uncontrolled.Add(session.GetName(id));
+                continue;
+            }
+            ep.IsTarget = true;
+            next.Add(ep);
         }
+
+        string names = string.Join(" + ", uncontrolled);
+        if (names != UncontrolledNames && names != "")
+            Log.Warn($"Can't control '{names}'; it may be live");
+        UncontrolledNames = names;
+
+        if (next.Count == 0)
+            return ConnectFailed("no usable microphone");
+
+        foreach (var old in previous)
+        {
+            if (next.Exists(e => e.Id == old.Id)) continue;
+            var ep = dropOthers ? null : reopen ? Open(session, old.Id) : old;
+            if (ep == null)
+            {
+                if (old.MutedByUs) _restoreOnExit.Add(old.Id);
+                continue;
+            }
+            ep.IsTarget = false;
+            next.Add(ep);
+        }
+
+        foreach (var old in previous)
+            if (!next.Contains(old)) old.Mic.Dispose();
+
+        bool adopt = AdoptMuted && !_connectedBefore;
+        _connectedBefore = true;
+        foreach (var ep in next)
+        {
+            // A reopened mic is a new object; keep the fact that we muted it.
+            bool ours = _restoreOnExit.Remove(ep.Id) || adopt
+                || previous.Exists(e => e.Id == ep.Id && e.MutedByUs);
+            ep.MutedByUs = ours && ep.LastMuted;
+        }
+
+        _endpoints = next;
+        _connectFailureLogged = false;
+        UsingFallback = !string.IsNullOrEmpty(deviceId) && !all && !chosenActive;
+
+        return oldTargets.SetEquals(next.Where(e => e.IsTarget).Select(e => e.Id))
+            ? MicLink.Unchanged : MicLink.Changed;
     }
 
     private MicLink ConnectFailed(string reason)
@@ -199,11 +219,11 @@ internal sealed class AudioManager : IDisposable
         foreach (var ep in _endpoints)
         {
             if (ep.MutedByUs) _restoreOnExit.Add(ep.Id);
-            Marshal.Release(ep.Volume);
+            ep.Mic.Dispose();
         }
         _endpoints.Clear();
         UsingFallback = false;
-        UncontrolledNames = "";
+        MutePending = false;
     }
 
     /// <summary>
@@ -232,6 +252,7 @@ internal sealed class AudioManager : IDisposable
     /// </summary>
     public bool SetMute(bool muted)
     {
+        MutePending = false;
         if (!HasEndpoint)
             return false;
 
@@ -244,86 +265,150 @@ internal sealed class AudioManager : IDisposable
             {
                 // An earlier mic that has since been unplugged. Nothing to control.
                 if (ep.MutedByUs) _restoreOnExit.Add(ep.Id);
-                Marshal.Release(ep.Volume);
+                ep.Mic.Dispose();
                 _endpoints.Remove(ep);
                 continue;
             }
-
-            Log.Warn($"SetMute({muted}) did not take effect on '{ep.Name}'");
             ok = false;
         }
+        MutePending = muted && !ok;
+        return ok;
+    }
+
+    public bool GetSpeakerMute() => _system.GetSpeakerMute();
+    public bool SetSpeakerMute(bool muted) => _system.SetSpeakerMute(muted);
+
+    public void CancelPendingMute() => MutePending = false;
+
+    /// <summary>
+    /// For Mute Lock: mute again any earlier mic that something else unmuted. The
+    /// icon only follows the targets, so nothing else would notice. False if one stayed live.
+    /// </summary>
+    public bool RemuteEarlierMics()
+    {
+        bool ok = true;
+        foreach (var ep in _endpoints)
+            if (!ep.IsTarget && Read(ep) == false) ok &= Write(ep, true);
         return ok;
     }
 
     /// <summary>
-    /// Unmute every mic we muted, including ones we stopped controlling, so
+    /// Unmute the mics we muted, including ones we stopped controlling, so
     /// quitting doesn't leave the user with a mic that is mysteriously silent.
     /// </summary>
     public void RestoreMutedMics()
     {
-        // Targets too: with several mics, one going live elsewhere makes the
-        // group read as unmuted while the others are still muted by us.
+        // Only ours: a mic that was muted some other way stays muted.
         foreach (var ep in _endpoints)
             if (ep.MutedByUs) Write(ep, false);
 
         if (_restoreOnExit.Count == 0) return;
-        nint pEnum = CreateEnumerator(out _);
-        if (pEnum == 0) return;
-        try
+        using var session = _system.Open();
+        if (session == null) return;
+        foreach (string id in _restoreOnExit)
         {
-            foreach (string id in _restoreOnExit)
-            {
-                var ep = IsActive(pEnum, id) ? Open(pEnum, id) : null;
-                if (ep == null) continue;
-                Write(ep, false);
-                Marshal.Release(ep.Volume);
-            }
-            _restoreOnExit.Clear();
+            var ep = session.IsActive(id) ? Open(session, id) : null;
+            if (ep == null) continue;
+            Write(ep, false);
+            ep.Mic.Dispose();
         }
-        finally
-        {
-            Marshal.Release(pEnum);
-        }
+        _restoreOnExit.Clear();
     }
 
-    private bool? Read(Endpoint ep)
+    private static Endpoint Open(IMicSession session, string id)
     {
-        try
-        {
-            if (ComCall_GetMute(ep.Volume, out int muted) < 0)
-                return null;
-            ep.LastMuted = muted != 0;
-            return ep.LastMuted;
-        }
-        catch (Exception ex)
-        {
-            Log.Warn("GetMute threw: " + ex.Message);
-            return null;
-        }
+        var mic = session.OpenMic(id);
+        if (mic == null) return null;
+        var ep = new Endpoint { Id = id, Mic = mic };
+        if (Read(ep) != null) return ep;
+        mic.Dispose(); // no usable mute control on this one
+        return null;
     }
 
-    private bool Write(Endpoint ep, bool muted)
+    private static bool? Read(Endpoint ep)
     {
-        try
+        bool? muted = ep.Mic.GetMute();
+        if (muted == null) return null;
+        ep.LastMuted = muted.Value;
+        if (!ep.LastMuted) ep.MutedByUs = false; // a later mute isn't ours unless we do it
+        return muted;
+    }
+
+    private static bool Write(Endpoint ep, bool muted)
+    {
+        bool wasLive = Read(ep) == false;
+        bool accepted = ep.Mic.SetMute(muted);
+        // Noted before the check below, which can fail even though the mute worked.
+        if (accepted && muted && wasLive) ep.MutedByUs = true;
+        if (accepted && Read(ep) == muted)
         {
-            bool wasLive = Read(ep) == false;
-            if (ComCall_SetMute(ep.Volume, muted ? 1 : 0) < 0 || Read(ep) != muted)
-                return false;
-            ep.MutedByUs = muted && (wasLive || ep.MutedByUs);
+            ep.WriteFailureLogged = false;
             return true;
         }
-        catch (Exception ex)
+        if (!ep.WriteFailureLogged) // retried every second, so log the first of a run only
         {
-            Log.Warn("SetMute threw: " + ex.Message);
-            return false;
+            ep.WriteFailureLogged = true;
+            Log.Warn($"SetMute({muted}) did not take effect on '{ep.Name}'");
+        }
+        return false;
+    }
+
+    // ── Windows Core Audio ───────────────────────────────────────────────
+
+    private sealed class CoreAudioMics : IMicSystem
+    {
+        public IMicSession Open()
+        {
+            nint pEnum = CreateEnumerator();
+            return pEnum == 0 ? null : new Session(pEnum);
+        }
+
+        public bool GetSpeakerMute() => ReadSpeakerMute();
+        public bool SetSpeakerMute(bool muted) => WriteSpeakerMute(muted);
+
+        private sealed class Session(nint pEnum) : IMicSession
+        {
+            public string GetDefaultId(int role) => AudioManager.GetDefaultId(pEnum, role);
+            public List<string> GetActiveIds() => AudioManager.GetActiveIds(pEnum);
+            public bool IsActive(string id) => AudioManager.IsActive(pEnum, id);
+            public string GetName(string id) => AudioManager.GetName(pEnum, id);
+            public IMicHandle OpenMic(string id) => AudioManager.OpenMic(pEnum, id);
+            public void Dispose() => Marshal.Release(pEnum);
         }
     }
 
-    private static nint CreateEnumerator(out int hr)
+    private sealed class CoreAudioMic(string name, nint pVolume) : IMicHandle
+    {
+        public string Name => name;
+
+        public bool? GetMute()
+        {
+            try { return ComCall_GetMute(pVolume, out int muted) < 0 ? null : muted != 0; }
+            catch (Exception ex)
+            {
+                Log.Warn("GetMute threw: " + ex.Message);
+                return null;
+            }
+        }
+
+        public bool SetMute(bool muted)
+        {
+            try { return ComCall_SetMute(pVolume, muted ? 1 : 0) >= 0; }
+            catch (Exception ex)
+            {
+                Log.Warn("SetMute threw: " + ex.Message);
+                return false;
+            }
+        }
+
+        public void Dispose() => Marshal.Release(pVolume);
+    }
+
+    private static nint CreateEnumerator()
     {
         var clsid = CLSID_MMDeviceEnumerator;
         var iid = IID_IMMDeviceEnumerator;
-        hr = CoCreateInstance(ref clsid, 0, 1 /*CLSCTX_INPROC_SERVER*/, ref iid, out nint pEnum);
+        int hr = CoCreateInstance(ref clsid, 0, 1 /*CLSCTX_INPROC_SERVER*/, ref iid, out nint pEnum);
         return hr < 0 ? 0 : pEnum;
     }
 
@@ -379,7 +464,7 @@ internal sealed class AudioManager : IDisposable
         finally { Marshal.Release(pDev); }
     }
 
-    private Endpoint Open(nint pEnum, string id)
+    private static CoreAudioMic OpenMic(nint pEnum, string id)
     {
         int hr = ComCall_GetDevice(pEnum, id, out nint pDev);
         if (hr < 0 || pDev == 0) return null;
@@ -393,13 +478,7 @@ internal sealed class AudioManager : IDisposable
                 return null;
             }
             string name = GetDeviceFriendlyName(pDev);
-            var ep = new Endpoint { Id = id, Name = string.IsNullOrEmpty(name) ? "microphone" : name, Volume = pAEV };
-            if (Read(ep) == null)
-            {
-                Marshal.Release(pAEV); // no usable mute control on this one
-                return null;
-            }
-            return ep;
+            return new CoreAudioMic(string.IsNullOrEmpty(name) ? "microphone" : name, pAEV);
         }
         finally
         {
@@ -472,19 +551,19 @@ internal sealed class AudioManager : IDisposable
     /// <summary>
     /// Get speaker (render) mute state for deafen mode.
     /// </summary>
-    public static bool GetSpeakerMute()
+    private static bool ReadSpeakerMute()
     {
         nint pAEV = GetDefaultRenderEndpointVolume();
         if (pAEV == 0)
             return false;
         try
         {
-            int hr = ComCall_GetMuteStatic(pAEV, out int muted);
+            int hr = ComCall_GetMute(pAEV, out int muted);
             return hr >= 0 && muted != 0;
         }
         catch (Exception ex)
         {
-            Log.Warn("GetSpeakerMute threw: " + ex.Message);
+            Log.Warn("ReadSpeakerMute threw: " + ex.Message);
             return false;
         }
         finally
@@ -497,18 +576,18 @@ internal sealed class AudioManager : IDisposable
     /// Set speaker (render) mute state for deafen mode.
     /// </summary>
     /// <returns>True if Windows accepted the change.</returns>
-    public static bool SetSpeakerMute(bool muted)
+    private static bool WriteSpeakerMute(bool muted)
     {
         nint pAEV = GetDefaultRenderEndpointVolume();
         if (pAEV == 0)
             return false;
         try
         {
-            return ComCall_SetMuteStatic(pAEV, muted ? 1 : 0) >= 0;
+            return ComCall_SetMute(pAEV, muted ? 1 : 0) >= 0;
         }
         catch (Exception ex)
         {
-            Log.Warn("SetSpeakerMute threw: " + ex.Message);
+            Log.Warn("WriteSpeakerMute threw: " + ex.Message);
             return false;
         }
         finally
@@ -709,7 +788,7 @@ internal sealed class AudioManager : IDisposable
         return fn(pDev, in iidAEV, 1, 0, out pAEV);
     }
 
-    private int ComCall_GetMute(nint pAEV, out int muted)
+    private static int ComCall_GetMute(nint pAEV, out int muted)
     {
         nint vtable = Marshal.ReadIntPtr(pAEV);
         nint fnPtr = Marshal.ReadIntPtr(vtable, VT_GetMute * nint.Size);
@@ -717,23 +796,7 @@ internal sealed class AudioManager : IDisposable
         return fn(pAEV, out muted);
     }
 
-    private int ComCall_SetMute(nint pAEV, int muted)
-    {
-        nint vtable = Marshal.ReadIntPtr(pAEV);
-        nint fnPtr = Marshal.ReadIntPtr(vtable, VT_SetMute * nint.Size);
-        var fn = Marshal.GetDelegateForFunctionPointer<SetMuteDelegate>(fnPtr);
-        return fn(pAEV, muted, 0);
-    }
-
-    private static int ComCall_GetMuteStatic(nint pAEV, out int muted)
-    {
-        nint vtable = Marshal.ReadIntPtr(pAEV);
-        nint fnPtr = Marshal.ReadIntPtr(vtable, VT_GetMute * nint.Size);
-        var fn = Marshal.GetDelegateForFunctionPointer<GetMuteDelegate>(fnPtr);
-        return fn(pAEV, out muted);
-    }
-
-    private static int ComCall_SetMuteStatic(nint pAEV, int muted)
+    private static int ComCall_SetMute(nint pAEV, int muted)
     {
         nint vtable = Marshal.ReadIntPtr(pAEV);
         nint fnPtr = Marshal.ReadIntPtr(vtable, VT_SetMute * nint.Size);
@@ -792,6 +855,35 @@ internal sealed class AudioManager : IDisposable
             _disposed = true;
         }
     }
+}
+
+/// <summary>What AudioManager needs from Windows. Tests swap in a fake.</summary>
+internal interface IMicSystem
+{
+    /// <summary>Null if Windows audio isn't available.</summary>
+    IMicSession Open();
+    bool GetSpeakerMute();
+    /// <summary>True if Windows accepted the change.</summary>
+    bool SetSpeakerMute(bool muted);
+}
+
+internal interface IMicSession : IDisposable
+{
+    string GetDefaultId(int role);
+    List<string> GetActiveIds();
+    bool IsActive(string id);
+    string GetName(string id);
+    /// <summary>Null if Windows won't give us its volume control.</summary>
+    IMicHandle OpenMic(string id);
+}
+
+internal interface IMicHandle : IDisposable
+{
+    string Name { get; }
+    /// <summary>Null if it can't be read.</summary>
+    bool? GetMute();
+    /// <summary>True if Windows accepted the change, which doesn't prove it took effect.</summary>
+    bool SetMute(bool muted);
 }
 
 internal sealed record AudioDevice(string Name, string Id);

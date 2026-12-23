@@ -71,10 +71,9 @@ internal sealed class Config
         string lpAppName, string lpKeyName, string lpDefault,
         StringBuilder lpReturnedString, uint nSize, string lpFileName);
 
-    public Config()
-    {
-        _iniPath = ResolveIniPath();
-    }
+    public Config() : this(ResolveIniPath()) { }
+
+    internal Config(string iniPath) => _iniPath = iniPath;
 
     private static bool IsDirectoryWritable(string dir)
     {
