@@ -16,6 +16,7 @@ internal static class NativeMethods
 
     // Window messages
     public const int WM_HOTKEY = 0x0312;
+    public const int WM_DISPLAYCHANGE = 0x007E;
 
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -28,13 +29,19 @@ internal static class NativeMethods
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern uint RegisterWindowMessage(string lpString);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    public static extern bool Beep(uint dwFreq, uint dwDuration);
-
     [DllImport("winmm.dll", CharSet = CharSet.Unicode)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool PlaySound(string pszSound, nint hmod, uint fdwSound);
+
+    // Sound held in memory (SND_MEMORY). A null sound stops whatever is playing.
+    [DllImport("winmm.dll", EntryPoint = "PlaySoundW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool PlaySound(nint pszSound, nint hmod, uint fdwSound);
+
+    // What kind of app is in front: 2 = full-screen window, 3 = exclusive
+    // full-screen Direct3D, 4 = presentation mode.
+    [DllImport("shell32.dll")]
+    public static extern int SHQueryUserNotificationState(out int state);
 
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -45,6 +52,7 @@ internal static class NativeMethods
     public const uint SND_SYNC = 0x0000;
     public const uint SND_ASYNC = 0x0001;
     public const uint SND_NODEFAULT = 0x0002;
+    public const uint SND_MEMORY = 0x0004;
 
     [DllImport("dwmapi.dll", PreserveSig = true)]
     public static extern int DwmSetWindowAttribute(nint hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);

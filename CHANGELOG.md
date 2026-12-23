@@ -4,6 +4,28 @@
 
 All notable changes to MicMute are documented here.
 
+## [2.4.0] - Unreleased
+
+### Fixed
+- **MicMute now follows the Windows default mic.** It looked up the default only at startup, after sleep, or when the current mic disappeared. If you plugged in a headset and Windows switched to it, MicMute kept controlling the old mic, so the icon could say muted while the headset was live. It now switches within a second and stays muted if you were muted. Mics it was already controlling keep following your mute until they are unplugged.
+- **The separate Windows default for calls is covered too.** Some chat apps use the "communications" default. When that is a different mic, both are muted.
+- **The hotkey works in full-screen games that turn off registered hotkeys** (#8).
+- **A chosen mic that is unplugged no longer goes unnoticed.** MicMute says which mic is standing in and switches back when yours returns.
+- **Push-to-talk recovers after a mic is unplugged.** The key could stay dead after "Reinit Mic" or picking another mic, and a reconnected mic could stay live until the first press.
+- **The "mic listening" bubble comes back** after a notification covers it.
+- The Mic Source menu lists mics plugged in since it was last opened.
+
+### Added
+- **All Microphones** in the Mic Source menu mutes every connected mic at once (#8).
+- **Volume** for the sound feedback, including custom .wav files (#8).
+- **Keep the bubble on screen while muted**, in Settings (#8).
+
+### Changed
+- The icon follows changes made by other apps, and Mute Lock reverses them, within about a second instead of 15.
+- Every mute is read back from Windows before MicMute reports it as done, and the hotkey flips the mic's real state rather than the last one MicMute remembered.
+- Pressing the hotkey with no mic connected tries to reconnect first.
+- Updated to .NET 10, which receives security fixes until November 2028. The download still includes everything it needs.
+
 ## [2.3.2] - 2026-06-04
 
 ### Fixed

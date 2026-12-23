@@ -90,7 +90,7 @@ reviews:
         audio endpoint at runtime.
     - path: "**/*.cs"
       instructions: |
-        C# 12 / .NET 8 / WinForms. Tray app — WinForms is the chosen UI stack, do NOT
+        C# 14 / .NET 10 / WinForms. Tray app — WinForms is the chosen UI stack, do NOT
         flag its use or suggest WPF/WinUI/MAUI. Prefer file-scoped namespaces, modern
         pattern matching, and nullable reference types (already enabled).
 

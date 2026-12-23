@@ -47,11 +47,13 @@ Deafen mutes both your microphone AND your speakers at the same time. Useful for
 
 ——— SETTINGS —————————————————————
 
-Sound feedback: Plays a short tone when you mute or unmute.
+Sound feedback: Plays a short tone when you mute or unmute. Volume sets how loud it is, including your own .wav files.
 
 On-screen display (OSD): Shows a small dark floating bubble above the taskbar when you toggle mute. The Duration setting controls how long it stays visible (minimum 500 ms).
 
-Mute Lock: Prevents other applications from silently unmuting or muting your mic.
+Keep the bubble on screen while muted: The bubble stays up the whole time your mic is muted and disappears when you unmute.
+
+Mute Lock: Prevents other applications from silently unmuting or muting your mic. Changes are reversed within about a second.
 
 Middle-click toggle: When enabled, middle-clicking the tray icon swaps between Toggle and Push-to-Talk mode.
 
@@ -81,7 +83,7 @@ Use Browse to pick a file, or Clear to revert to the defaults.
 
 ——— MIC SOURCE ———————————————————
 
-Right-click the tray icon → ""Mic Source"" to choose which microphone MicMute controls. By default it uses your Windows system default. If you switch mics or plug in a new one, MicMute auto-detects the change and reconnects.";
+Right-click the tray icon → ""Mic Source"" to choose which microphone MicMute controls. By default it follows your Windows default mic, and the separate default for calls if you have one. If the default changes, MicMute switches with it and keeps you muted if you were muted. Choose ""All Microphones"" to mute every connected mic at once.";
 
     private HelpWindow()
     {

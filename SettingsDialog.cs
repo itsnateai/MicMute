@@ -14,7 +14,9 @@ internal sealed class SettingsDialog : Form
 
     // Behavior
     private readonly CheckBox _chkSoundFeedback;
+    private readonly NumericUpDown _edtVolume;
     private readonly CheckBox _chkOsd;
+    private readonly CheckBox _chkOsdWhileMuted;
     private readonly NumericUpDown _edtOsdDuration;
     private readonly CheckBox _chkMuteLock;
     private readonly CheckBox _chkMiddleClick;
@@ -108,8 +110,10 @@ internal sealed class SettingsDialog : Form
 
         // ── Behavior ──
         var behavior = stack.NewSection("Behavior");
-        _chkSoundFeedback = behavior.Check(Fields.Check("Sound feedback on mute/unmute"));
+        _chkSoundFeedback = Fields.Check("Sound feedback on mute/unmute");
         _chkSoundFeedback.Checked = config.SoundFeedback;
+        _edtVolume = Fields.Numeric(5, 100, config.SoundVolume, 5, UiTokens.OsdDurationWidth);
+        behavior.EdgeRow(_chkSoundFeedback, UiLayout.LabelBefore("Volume (%):", _edtVolume, dim: true));
 
         // OSD row: checkbox (left) + "Duration (ms):" label + numeric (right edge).
         _chkOsd = Fields.Check("On-screen display bubble on mute/unmute");
@@ -117,9 +121,12 @@ internal sealed class SettingsDialog : Form
         _edtOsdDuration = Fields.Numeric(500, 10000, config.OsdDuration, 100, UiTokens.OsdDurationWidth);
         behavior.EdgeRow(_chkOsd, UiLayout.LabelBefore("Duration (ms):", _edtOsdDuration, dim: true));
 
+        _chkOsdWhileMuted = behavior.Check(Fields.Check("Keep the bubble on screen while muted"));
+        _chkOsdWhileMuted.Checked = config.OsdWhileMuted;
+
         _chkMuteLock = behavior.Check(Fields.Check("Mute Lock"));
         _chkMuteLock.Checked = config.MuteLock;
-        behavior.Hint("Reverts external mute changes every 15 seconds (not instant).", indentPx: 14);
+        behavior.Hint("Reverts external mute changes within about a second.", indentPx: 14);
 
         _chkMiddleClick = behavior.Check(Fields.Check("Middle-click tray icon to toggle Toggle/PTT mode"));
         _chkMiddleClick.Checked = config.MiddleClickToggle;
@@ -234,7 +241,9 @@ internal sealed class SettingsDialog : Form
             return;
 
         _config.SoundFeedback = _chkSoundFeedback.Checked;
+        _config.SoundVolume = (int)_edtVolume.Value;
         _config.OsdEnabled = _chkOsd.Checked;
+        _config.OsdWhileMuted = _chkOsdWhileMuted.Checked;
 
         // NumericUpDown clamps + validates inherently.
         _config.OsdDuration = (int)_edtOsdDuration.Value;

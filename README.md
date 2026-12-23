@@ -2,7 +2,7 @@
 
 [![GitHub Release](https://img.shields.io/github/v/release/itsnateai/MicMute)](https://github.com/itsnateai/MicMute/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![.NET 8](https://img.shields.io/badge/.NET-8.0-purple)](https://dotnet.microsoft.com/)
+[![.NET 10](https://img.shields.io/badge/.NET-10.0-purple)](https://dotnet.microsoft.com/)
 [![Windows](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6)](https://github.com/itsnateai/MicMute)
 [![GitHub Downloads](https://img.shields.io/github/downloads/itsnateai/MicMute/total)](https://github.com/itsnateai/MicMute/releases)
 
@@ -17,15 +17,15 @@ A lightweight system tray utility that lets you mute and unmute your microphone 
 - **Sticky PTT**: Left-click the tray in Push-to-Talk mode to hold the mic open without holding the hotkey. A persistent "mic listening" bubble stays on screen so you can't forget. Click again to resume normal PTT.
 - **Deafen mode**: Mute both mic and speakers simultaneously (separate hotkey)
 - **Tray icon**: Green = active, Red = muted. Left-click to toggle.
-- **On-screen display**: Floating dark bubble above the taskbar shows mute state
-- **Mute Lock**: Reverts external mute changes on the next 15-second sync tick. Catches drive-by changes from meeting apps or OS sound settings. Not instant — apps that actively manage mute mid-call (Discord PTT, etc.) will win in the moment.
-- **Mic source selection**: Pick which microphone to control
-- **Sound feedback**: Audible tone on mute/unmute (custom .wav support)
+- **On-screen display**: Floating dark bubble above the taskbar shows mute state, optionally for as long as you are muted
+- **Mute Lock**: Reverts external mute changes within about a second. Catches drive-by changes from meeting apps or OS sound settings.
+- **Mic source selection**: Follow the Windows default (including the separate default for calls), pick one microphone, or mute **all microphones** at once
+- **Sound feedback**: Audible tone on mute/unmute with adjustable volume (custom .wav support)
 - **Custom icons**: Replace default tray icons with your own .ico files
 - **Run at startup**: One-click toggle via Settings
 - **Startup state control**: Start muted, unmuted, or remember last session
 - **Explorer restart recovery**: Tray icon survives Explorer crashes
-- **Auto-detect**: Automatically reconnects when you plug in a new mic
+- **Auto-detect**: Follows the Windows default when it changes, stays muted across the switch, and reconnects when a mic comes back
 
 ## Screenshots
 
@@ -58,14 +58,14 @@ WinGet installs stay current automatically. The in-app **Update** button detects
 git clone https://github.com/itsnateai/MicMute.git
 cd MicMute
 
-# Framework-dependent (~280KB, requires .NET 8 runtime)
+# Framework-dependent (~280KB, requires .NET 10 runtime)
 dotnet publish -c Release -r win-x64
 
 # Self-contained single-file (~147MB, no runtime needed) — matches the release exe
 dotnet publish -c Release --self-contained true -r win-x64 -p:PublishSingleFile=true
 ```
 
-Output: `bin/Release/net8.0-windows/win-x64/publish/MicMute.exe`
+Output: `bin/Release/net10.0-windows/win-x64/publish/MicMute.exe`
 
 ### Self-update integrity
 
@@ -101,8 +101,10 @@ Settings are stored in `MicMute.ini` (auto-created next to the exe):
 [General]
 Hotkey=#^+a
 SoundFeedback=0
+SoundVolume=100
 Mode=toggle
 OSD_Enabled=0
+OSD_WhileMuted=0
 OSD_Duration=800
 MuteLock=0
 MiddleClickToggle=1
@@ -114,14 +116,16 @@ DeafenHotkey=
 |-----|---------|-------------|
 | `Hotkey` | `#^+a` | Main mute hotkey (`#`=Win, `^`=Ctrl, `!`=Alt, `+`=Shift) |
 | `SoundFeedback` | `0` | Play tone on mute/unmute |
+| `SoundVolume` | `100` | Feedback volume in percent (5-100) |
 | `Mode` | `toggle` | `toggle` or `push-to-talk` |
 | `OSD_Enabled` | `0` | Show on-screen mute indicator |
+| `OSD_WhileMuted` | `0` | Keep the indicator up while the mic is muted |
 | `OSD_Duration` | `800` | OSD display time in ms |
-| `MuteLock` | `0` | Revert external mute changes on the 15s sync tick |
+| `MuteLock` | `0` | Revert external mute changes within about a second |
 | `MiddleClickToggle` | `1` | Middle-click tray to switch modes |
 | `StartMuted` | `no` | `no`, `yes`, `unmuted`, or `last` |
 | `DeafenHotkey` | *(empty)* | Hotkey for deafen mode |
-| `DeviceId` | *(empty)* | Specific mic device (empty = system default) |
+| `DeviceId` | *(empty)* | Specific mic device (empty = system default, `*` = all microphones) |
 | `IconMuted` / `IconActive` | *(empty)* | Custom .ico file paths |
 | `MuteSound` / `UnmuteSound` | *(empty)* | Custom .wav file paths |
 
@@ -129,16 +133,17 @@ DeafenHotkey=
 
 MicMute uses the Windows Core Audio COM APIs (`IAudioEndpointVolume`) to control microphone mute state directly — no dependencies on any specific app. Global hotkeys are registered via `RegisterHotKey` and the tray icon is built using WinForms `NotifyIcon`.
 
-A 15-second periodic sync timer detects external mute changes, device hot-plug events, and enforces Mute Lock when enabled.
+A once-a-second check follows external mute changes and default-mic switches, and enforces Mute Lock when enabled. While a full-screen app is in front, the hotkey is also read directly, because some games turn off registered hotkeys.
 
 ## Project Structure
 
 | Path | Description |
 |------|-------------|
-| `MicMute.csproj` | .NET 8 project file |
+| `MicMute.csproj` | .NET 10 project file |
 | `Program.cs` | Entry point — single-instance enforcement |
 | `TrayApp.cs` | Main app — tray icon, hotkeys, mute logic, menus |
 | `AudioManager.cs` | Core Audio COM interop — mute, enumerate, speaker control |
+| `Tones.cs` | Feedback sounds and their volume |
 | `Config.cs` | INI config reader/writer with hotkey parsing |
 | `OsdForm.cs` | On-screen display overlay (click-through, auto-dismiss) |
 | `SettingsDialog.cs` | Settings GUI — includes inline hotkey capture |
