@@ -55,6 +55,12 @@ public class TrayAppTests
         }
     }
 
+    private readonly string _record = Path.Combine(Path.GetTempPath(), $"micmute-test-{Guid.NewGuid():N}.txt");
+
+    [TestCleanup]
+    public void DeleteTheRecord() => File.Delete(_record);
+
+    // Each call is one session, from launch to a crash unless the test calls Exit.
     private void Run(string ini, Action<App> test)
     {
         string path = Path.Combine(Path.GetTempPath(), $"micmute-test-{Guid.NewGuid():N}.ini");
@@ -69,7 +75,7 @@ public class TrayAppTests
             {
                 Assert.IsTrue(HiddenDesktop != 0 && SetThreadDesktop(HiddenDesktop), "no hidden desktop");
                 var windows = new FakeWindows(_a, _b);
-                using var app = new TrayApp(new Config(path), new AudioManager(windows));
+                using var app = new TrayApp(new Config(path), new AudioManager(windows), new MuteRecord(_record));
                 _ = app.Handle; // registers the hotkey
                 test(new App(app, windows));
             }
@@ -320,6 +326,36 @@ public class TrayAppTests
         Assert.IsTrue(_a.Muted && _b.Muted && app.IconMuted);
         PlugIn(app, _a, asDefault: true);
         Assert.IsTrue(_a.Muted && app.IconMuted);
+    });
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void AHeadsetBroughtBackFollowsTheNextMuteUnlessTheUserSwitchedAwayFromIt(bool switchedAway) => Run("", app =>
+    {
+        app.Deafen();
+        if (switchedAway) app.Pick("B");
+        else Unplug(app, _a, "B");
+        app.Deafen();
+        PlugIn(app, _a, asDefault: false);
+        Assert.IsFalse(_a.Muted || _b.Muted);
+        app.Press();
+        Assert.IsTrue(_b.Muted && app.IconMuted);
+        Assert.AreEqual(!switchedAway, _a.Muted);
+    });
+
+    [TestMethod]
+    public void AHeadsetIsNotBroughtBackJustAfterAnotherAppMutedTheMicInUse() => Run("", app =>
+    {
+        app.Deafen();
+        Unplug(app, _a, "B");
+        app.Deafen();
+        _b.Muted = true; // another app, in the same second
+        PlugIn(app, _a, asDefault: false);
+        Assert.IsTrue(_a.Muted && app.IconMuted);
+        _b.Muted = false;
+        app.Tick(2);
+        Assert.IsFalse(_a.Muted || app.IconMuted);
     });
 
     [TestMethod]
@@ -714,6 +750,77 @@ public class TrayAppTests
             Assert.IsFalse(_a.Muted);
             Assert.IsTrue(_b.Muted);
         });
+    }
+
+    [TestMethod]
+    [DataRow("")]
+    [DataRow("DeviceId=*")]
+    public void AfterACrashExitUnmutesOnlyTheMicsMicMuteHadMuted(string ini)
+    {
+        _b.Muted = true; // on purpose, before any of this
+        Run(ini, app => { app.Windows.Calls = "B"; app.Tick(); app.Press(); app.Tick(); });
+        Assert.IsTrue(_a.Muted && _b.Muted);
+        Run(ini, app =>
+        {
+            app.Windows.Calls = "B";
+            app.Tick();
+            Assert.IsTrue(app.IconMuted);
+            app.Exit();
+        });
+        Assert.IsFalse(_a.Muted);
+        Assert.IsTrue(_b.Muted, "this one wasn't MicMute's");
+    }
+
+    [TestMethod]
+    public void AMicMutedInWindowsWhileMicMuteWasClosedStaysMuted()
+    {
+        Run("", app => { app.Press(); app.Tick(); app.Exit(); });
+        Assert.IsFalse(_a.Muted);
+        _a.Muted = true; // in Windows
+        Run("", app => { app.Tick(); app.Exit(); });
+        Assert.IsTrue(_a.Muted);
+    }
+
+    [TestMethod]
+    public void AHeadsetThatWasAwayAtExitIsUnmutedByTheNextOne()
+    {
+        Run("", app =>
+        {
+            app.Press();
+            Unplug(app, _a, "B");
+            app.Exit();
+        });
+        Assert.IsTrue(_a.Muted && !_b.Muted);
+        _a.Plugged = true;
+        Run("", app => { app.Tick(); app.Exit(); });
+        Assert.IsFalse(_a.Muted);
+    }
+
+    [TestMethod]
+    public void PushToTalkIsRememberedWithoutWritingOnEveryPress()
+    {
+        Run("Mode=push-to-talk", app =>
+        {
+            app.Tick();
+            Assert.AreEqual("A", File.ReadAllText(_record));
+            File.Delete(_record);
+            for (int i = 0; i < 4; i++) { app.LeftClick(); app.Tick(); }
+            Assert.IsFalse(File.Exists(_record), "written again");
+            app.Exit();
+            Assert.AreEqual("", File.ReadAllText(_record));
+        });
+    }
+
+    [TestMethod]
+    public void NothingBreaksIfTheRecordCannotBeSaved()
+    {
+        Directory.CreateDirectory(_record); // in the way
+        try
+        {
+            Run("", app => { app.Press(); app.Tick(2); app.Exit(); });
+            Assert.IsFalse(_a.Muted);
+        }
+        finally { Directory.Delete(_record); }
     }
 
     [TestMethod]
