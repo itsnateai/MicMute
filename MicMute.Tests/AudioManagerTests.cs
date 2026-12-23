@@ -254,6 +254,74 @@ public class AudioManagerTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void AMuteAnotherAppMakesJustBeforeOursIsNotOurs(bool deafen)
+    {
+        _audio.Connect("");
+        if (deafen) _audio.BeginDeafen();
+        _a.AnotherAppMutesFirst = true;
+        Assert.IsTrue(_audio.SetMute(true));
+        if (deafen) _audio.EndDeafen();
+        Assert.IsTrue(_a.Muted, "undeafen undid it");
+        _audio.RestoreMutedMics();
+        Assert.IsTrue(_a.Muted, "exit undid it");
+    }
+
+    [TestMethod]
+    public void AMuteThatDidNothingAndCouldNotBeCheckedIsNotOurs()
+    {
+        _audio.Connect("");
+        _a.IgnoresMute = _a.FailsReadAfterWrite = true;
+        Assert.IsFalse(_audio.SetMute(true));
+        _a.IgnoresMute = _a.FailsReadAfterWrite = _a.FailsRead = false;
+        _a.Muted = true; // another app
+        _audio.RestoreMutedMics();
+        Assert.IsTrue(_a.Muted);
+    }
+
+    [TestMethod]
+    public void AnUnmuteThatCouldNotBeCheckedEndsOurMute()
+    {
+        _audio.Connect("");
+        _audio.SetMute(true);
+        _a.FailsRead = true;
+        Assert.IsFalse(_audio.SetMute(false));
+        Assert.IsFalse(_a.Muted);
+        _a.Muted = true; // another app
+        _a.FailsRead = false;
+        _audio.RestoreMutedMics();
+        Assert.IsTrue(_a.Muted);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ACallsMicMutedAtLaunchIsAdoptedOnlyIfTheDefaultWasMutedToo(bool defaultMuted)
+    {
+        _a.Muted = defaultMuted;
+        _b.Muted = true;
+        _windows.Calls = "B";
+        _audio.AdoptMuted = true;
+        _audio.Connect("");
+        _audio.SetMute(true);
+        _audio.RestoreMutedMics();
+        Assert.IsFalse(_a.Muted);
+        Assert.AreEqual(!defaultMuted, _b.Muted);
+    }
+
+    [TestMethod]
+    public void AMicMutedAtLaunchIsUnmutedOnExitEvenIfItsHandleHadDied()
+    {
+        _a.Muted = true;
+        _audio.AdoptMuted = true;
+        _audio.Connect("");
+        _a.BreakOpenHandles();
+        _audio.RestoreMutedMics();
+        Assert.IsFalse(_a.Muted);
+    }
+
+    [TestMethod]
     [DataRow(true, false)]
     [DataRow(false, true)]
     public void MutedAtLaunchIsUndoneOnExitOnlyIfAdopted(bool adopt, bool mutedAfterExit)

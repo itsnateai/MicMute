@@ -43,13 +43,25 @@ public class TrayAppTests
         public bool HotkeyPolling => Get("_pttUniversalTimer") is System.Windows.Forms.Timer { Enabled: true };
     }
 
+    private static Mutex TakeHotkey(out string hotkey)
+    {
+        for (int key = 24; ; key = key == 13 ? 24 : key - 1)
+        {
+            hotkey = "^!+F" + key;
+            var turn = new Mutex(false, "MicMuteTests-F" + key);
+            try { if (turn.WaitOne(50)) return turn; }
+            catch (AbandonedMutexException) { return turn; }
+            turn.Dispose();
+        }
+    }
+
     private void Run(string ini, Action<App> test)
     {
         string path = Path.Combine(Path.GetTempPath(), $"micmute-test-{Guid.NewGuid():N}.ini");
-        // A hotkey nobody uses. Hotkeys are shared by the whole machine, so runs take turns.
-        using var turn = new Mutex(false, "MicMuteTests");
-        try { turn.WaitOne(60_000); } catch (AbandonedMutexException) { }
-        File.WriteAllText(path, "[General]\r\nHotkey=^!+F24\r\n" + ini.Replace(";", "\r\n") + "\r\n");
+        // A hotkey nobody uses. Hotkeys are shared by the whole machine, so runs that
+        // overlap each take a different one.
+        using var turn = TakeHotkey(out string hotkey);
+        File.WriteAllText(path, $"[General]\r\nHotkey={hotkey}\r\n" + ini.Replace("{hotkey}", hotkey).Replace(";", "\r\n") + "\r\n");
         Exception? error = null;
         var thread = new Thread(() =>
         {
@@ -211,6 +223,115 @@ public class TrayAppTests
     });
 
     [TestMethod]
+    [DataRow("")]
+    [DataRow("DeviceId=*")]
+    [DataRow("DeviceId=A")]
+    public void AHeadsetThatDropsOutWhileDeafenedComesBackLive(string ini) => Run(ini, app =>
+    {
+        app.Deafen();
+        _a.Plugged = false;
+        _a.BreakOpenHandles();
+        app.Windows.Default = app.Windows.Calls = "B";
+        app.Tick(3);
+        Assert.IsTrue(_b.Muted && app.IconMuted);
+        _a.Plugged = true;
+        app.Windows.Default = app.Windows.Calls = "A";
+        app.Tick();
+        Assert.IsTrue(_a.Muted && app.IconMuted, "still deafened");
+        app.Deafen();
+        Assert.IsFalse(_a.Muted || _b.Muted || app.IconMuted);
+    });
+
+    [TestMethod]
+    public void AHeadsetMutedBeforeTheDeafenStaysMutedAfterDroppingOut()
+    {
+        _a.Muted = true;
+        Run("DeviceId=*", app =>
+        {
+            app.Deafen();
+            _a.Plugged = false;
+            _a.BreakOpenHandles();
+            app.Tick(3);
+            _a.Plugged = true;
+            app.Tick();
+            app.Deafen();
+            Assert.IsTrue(_a.Muted);
+            Assert.IsFalse(_b.Muted);
+        });
+    }
+
+    [TestMethod]
+    public void SwitchingMicAwayAndBackWhileDeafenedStillUndeafens() => Run("", app =>
+    {
+        app.Deafen();
+        app.Pick("B");
+        app.Pick("A");
+        Assert.IsTrue(_a.Muted);
+        app.Deafen();
+        Assert.IsFalse(_a.Muted || app.IconMuted);
+    });
+
+    [TestMethod]
+    public void UndeafenKeepsRetryingAMuteTheUserMadeBeforeTheDeafen() => Run("MuteLock=1", app =>
+    {
+        app.Press();
+        app.Deafen();
+        _a.Muted = false; // another app, and it won't mute again
+        _a.IgnoresMute = true;
+        app.Tick(4);
+        app.Deafen();
+        _a.IgnoresMute = false;
+        app.Tick();
+        Assert.IsTrue(_a.Muted && app.IconMuted);
+    });
+
+    [TestMethod]
+    public void UndeafenKeepsRetryingTheMicInUseWhoeverMutedTheLastOne()
+    {
+        _a.Muted = true; // since before MicMute started
+        Run("", app =>
+        {
+            app.Deafen();
+            _b.IgnoresMute = true;
+            app.Windows.Default = app.Windows.Calls = "B";
+            app.Tick();
+            Assert.IsFalse(app.IconMuted);
+            app.Deafen();
+            _b.IgnoresMute = false;
+            app.Tick();
+            Assert.IsTrue(_b.Muted && app.IconMuted);
+        });
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void AnAbortedDeafenDoesNotLaterMuteAnEarlierMicNobodyAskedFor(bool askedButSinceUnmuted)
+    {
+        _b.Muted = true; // by someone else
+        Run("", app =>
+        {
+            if (askedButSinceUnmuted)
+            {
+                app.Press();
+                _a.Muted = false; // another app, and without Mute Lock that stands
+                app.Tick();
+                Assert.IsFalse(app.IconMuted);
+            }
+            app.Windows.Default = app.Windows.Calls = "B";
+            app.Tick();
+            Assert.IsTrue(app.IconMuted && !_a.Muted);
+            _a.IgnoresMute = true;
+            app.Deafen();
+            StringAssert.Contains(app.Bubble, "aborted");
+            _a.IgnoresMute = false;
+            app.Tick(3);
+            Assert.IsFalse(_a.Muted || app.Windows.SpeakersMuted);
+            Assert.IsTrue(_b.Muted);
+        });
+    }
+
+    [TestMethod]
     public void PickingAMicAgainAfterMutingByHandKeepsItMuted() => Run("", app =>
     {
         app.Deafen();
@@ -250,6 +371,7 @@ public class TrayAppTests
         _a.IgnoresMute = false;
         app.Tick();
         Assert.IsFalse(app.Tooltip.Contains("may be live") || app.Pinned.Contains("may be live"));
+        Assert.IsFalse(app.Bubble.Contains("may be live"), "the warning is over: " + app.Bubble);
     });
 
     [TestMethod]
@@ -420,7 +542,7 @@ public class TrayAppTests
     {
         _a.IgnoresMute = true;
         // The same key for both, so the second can't be registered.
-        Run("StartMuted=yes;DeafenHotkey=^!+F24", app =>
+        Run("StartMuted=yes;DeafenHotkey={hotkey}", app =>
         {
             StringAssert.Contains(app.Bubble, "Couldn't mute Mic A");
             StringAssert.Contains(app.Bubble, "hotkey");
