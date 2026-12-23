@@ -4,8 +4,8 @@ using System.Runtime.InteropServices;
 namespace MicMute.Tests;
 
 /// <summary>
-/// Real Windows notifications, on a device named in MICMUTE_TEST_DEVICE. That can be an
-/// idle speaker output: the interface is the same as a mic's. Off unless asked for,
+/// Real Windows notifications, on a device named in MICMUTE_TEST_DEVICE: a mic or an idle
+/// speaker output that isn't a default. Off unless asked for,
 /// because it changes the mute on that device. It puts it back afterwards.
 /// </summary>
 [TestClass]
@@ -56,12 +56,13 @@ public class HardwareNotifyTests
 
         var windows = (IEnumerator)new Enumerator();
         Assert.IsTrue(windows.GetDevice(id, out var device) >= 0);
+        int flow = id.StartsWith("{0.0.1.") ? 1 : 0; // mic or speakers
         foreach (int role in new[] { 0, 2 })
-            if (windows.GetDefaultAudioEndpoint(0, role, out var inUse) >= 0 && inUse.GetId(out string usedId) >= 0)
+            if (windows.GetDefaultAudioEndpoint(flow, role, out var inUse) >= 0 && inUse.GetId(out string usedId) >= 0)
                 Assert.AreNotEqual(id.ToLowerInvariant(), usedId.ToLowerInvariant(), "in use: pick an idle device");
         device.Activate(typeof(IMeter).GUID, 1, 0, out object meter);
         ((IMeter)meter).GetPeakValue(out float peak);
-        Assert.AreEqual(0f, peak, "something is playing on it");
+        if (flow == 0) Assert.AreEqual(0f, peak, "something is playing on it");
         device.Activate(typeof(IVolume).GUID, 1, 0, out object o);
         var other = (IVolume)o; // stands in for another app
         other.GetMute(out int before);
