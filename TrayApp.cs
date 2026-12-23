@@ -210,6 +210,10 @@ internal sealed class TrayApp : Form
         {
             ShowTimedTooltip("No microphone detected.\nPlug one in \u2014 MicMute will auto-detect it.", 5000);
         }
+        else if (_audio.UncontrolledNames != "")
+        {
+            WarnUncontrolled();
+        }
         else if (_audio.UsingFallback)
         {
             AnnounceMic(hadMic: true);
@@ -532,7 +536,10 @@ internal sealed class TrayApp : Form
         bool hadMic = _audio.HasEndpoint;
         bool wantMuted = hadMic ? _muted : _muteOnReconnect;
 
+        string uncontrolledBefore = _audio.UncontrolledNames;
         var link = _audio.Connect(_config.DeviceId, reopen, dropOthers: picked);
+        if (_audio.UncontrolledNames != uncontrolledBefore)
+            WarnUncontrolled();
         if (link == MicLink.None)
         {
             OnMicLost(hadMic, wantMuted);
@@ -567,6 +574,15 @@ internal sealed class TrayApp : Form
             AnnounceMic(hadMic);
         }
         return link;
+    }
+
+    // A mic we should mute but can't open must never be passed over silently.
+    private void WarnUncontrolled()
+    {
+        string names = _audio.UncontrolledNames;
+        if (names == "") return;
+        if (names.Length > 60) names = names[..57] + "\u2026";
+        ShowTimedTooltip("\u26a0 MicMute can't mute " + names + ".\nIt may be live \u2014 check Windows.", 8000);
     }
 
     /// <summary>Live mute state of the right mic, reconnecting if needed. Null if there is no mic.</summary>
@@ -668,6 +684,7 @@ internal sealed class TrayApp : Form
         SyncTrayIcon();
         ShowOsd();
         PlayFeedback();
+        if (_muted) WarnUncontrolled();
     }
 
     /// <summary>

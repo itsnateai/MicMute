@@ -103,6 +103,10 @@ internal static class Tones
                 var result = (byte[])wav.Clone();
                 int end = (int)Math.Min(wav.Length, body + (long)size);
                 Scale(result, body, end, bits, Gain(volumePercent));
+                // PlaySound trusts these sizes when playing from memory, so a file
+                // that overstates them would make it read past the buffer.
+                BitConverter.TryWriteBytes(result.AsSpan(4), (uint)(result.Length - 8));
+                BitConverter.TryWriteBytes(result.AsSpan(body - 4), (uint)(end - body));
                 return result;
             }
             pos = body + (long)size + (size & 1); // chunks are padded to even sizes
