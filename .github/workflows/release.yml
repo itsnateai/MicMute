@@ -111,23 +111,30 @@ jobs:
           SMALL_ASSET: MicMute-small.exe
           RETRY_MAX: '5'
           RETRY_SLEEP: '5'
+          API_ERROR_MAX: '12'
         run: |
           set -euo pipefail
           attempt=0
+          api_errors=0
           JSON=''
           PRI_STATE=''
           SMALL_STATE=''
           SUM_STATE=''
           IS_DRAFT=''
           while [ "$attempt" -lt "$RETRY_MAX" ]; do
-            attempt=$((attempt+1))
-            # Non-fatal gh api so a transient 5xx / rate-limit doesn't kill
-            # the loop before the retry budget is consumed. stderr is folded
-            # into the buffer so the error body lands in $JSON for the final
-            # diagnostics dump (no separate reset path).
+            # An API error says nothing about the release, so it's retried on its own
+            # budget. The verdict below is always based on a real answer.
             if ! JSON=$(gh api "repos/${REPO}/releases/tags/${TAG}" 2>&1); then
-              echo "Attempt ${attempt}/${RETRY_MAX}: gh api non-zero — keeping response body for diagnostics. Head: ${JSON:0:200}"
+              api_errors=$((api_errors+1))
+              echo "GitHub API error ${api_errors}/${API_ERROR_MAX}: ${JSON:0:200}"
+              if [ "$api_errors" -ge "$API_ERROR_MAX" ]; then
+                echo "::error::Release ${TAG} not verified: the GitHub API kept failing"
+                exit 1
+              fi
+              sleep "$RETRY_SLEEP"
+              continue
             fi
+            attempt=$((attempt+1))
             PRI_STATE=$(printf '%s' "$JSON" | jq -r --arg n "$PRIMARY_ASSET" '.assets[]? | select(.name==$n) | .state' 2>/dev/null || true)
             SMALL_STATE=$(printf '%s' "$JSON" | jq -r --arg n "$SMALL_ASSET" '.assets[]? | select(.name==$n) | .state' 2>/dev/null || true)
             SUM_STATE=$(printf '%s' "$JSON" | jq -r '.assets[]? | select(.name=="SHA256SUMS") | .state' 2>/dev/null || true)
