@@ -15,7 +15,7 @@ internal sealed class Config
     // Settings with defaults
     public string Hotkey = "#^+a";
     public bool SoundFeedback = false;
-    public int SoundVolume = 100; // percent
+    public int SoundVolume = 50; // percent
     public string Mode = "toggle"; // "toggle" or "push-to-talk"
     // Empty = Windows default(s), AllMics = every connected mic, else one device ID.
     public const string AllMics = "*";
@@ -151,11 +151,11 @@ internal sealed class Config
 
         Hotkey = MigrateLegacyHotkey(ReadIni("Hotkey", Hotkey));
         SoundFeedback = ReadIni("SoundFeedback", "0") == "1";
-        string rawVolume = ReadIni("SoundVolume", "100");
+        string rawVolume = ReadIni("SoundVolume", SoundVolume.ToString());
         if (int.TryParse(rawVolume, out int volume))
             SoundVolume = Math.Clamp(volume, 5, 100);
         else
-            Log.Warn($"Config: SoundVolume value '{rawVolume}' invalid, using default 100");
+            Log.Warn($"Config: SoundVolume value '{rawVolume}' invalid, keeping {SoundVolume}");
         string rawMode = ReadIni("Mode", Mode).Trim();
         if (rawMode == "toggle" || rawMode == "push-to-talk")
             Mode = rawMode;
