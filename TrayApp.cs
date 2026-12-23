@@ -631,6 +631,11 @@ internal sealed class TrayApp : Form
 
     private void AnnounceMic(bool hadMic)
     {
+        if (_audio.UncontrolledNames != "")
+        {
+            WarnUncontrolled(); // matters more than which mic is in use
+            return;
+        }
         string state = _muted ? " (muted)" : "";
         if (_audio.UsingFallback)
             ShowTimedTooltip("Your chosen mic isn't connected.\nUsing " + ShortMicName() + state + " until it's back.", 5000);
@@ -1625,7 +1630,7 @@ internal sealed class TrayApp : Form
 
         if (link == MicLink.None)
             return;
-        if (_audio.UsingFallback)
+        if (_audio.UsingFallback || _audio.UncontrolledNames != "")
         {
             AnnounceMic(hadMic: true);
             return;
