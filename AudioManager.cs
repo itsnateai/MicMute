@@ -72,6 +72,7 @@ internal sealed class AudioManager : IDisposable
     // While deafened: every mic we touched, and whether it was live beforehand.
     private Dictionary<string, bool> _liveBeforeDeafen;
     private bool _pendingBeforeDeafen;
+    private bool _stayMutedAfterDeafen; // the user wants to be muted, deafened or not
 
     private bool _connectedBefore;
     private bool _connectFailureLogged;
@@ -297,8 +298,8 @@ internal sealed class AudioManager : IDisposable
     public void BeginDeafen()
     {
         _pendingBeforeDeafen = MutePending;
-        // With a mute still being retried, the user wants to be muted either way.
-        _liveBeforeDeafen = _endpoints.ToDictionary(e => e.Id, e => Read(e) == false && !MutePending);
+        _stayMutedAfterDeafen = MutePending || GetMute() == true;
+        _liveBeforeDeafen = _endpoints.ToDictionary(e => e.Id, e => Read(e) == false && !_stayMutedAfterDeafen);
     }
 
     /// <summary>
@@ -312,7 +313,7 @@ internal sealed class AudioManager : IDisposable
             foreach (var ep in _endpoints)
                 if (_liveBeforeDeafen.GetValueOrDefault(ep.Id)) ok &= Write(ep, false);
         _liveBeforeDeafen = null;
-        MutePending = false;
+        MutePending &= _stayMutedAfterDeafen;
         return ok;
     }
 
@@ -323,10 +324,11 @@ internal sealed class AudioManager : IDisposable
         MutePending = _pendingBeforeDeafen;
     }
 
-    /// <summary>The user muted by hand while deafened, so undeafen must not undo it.</summary>
+    /// <summary>The user is muting by hand while deafened, so undeafen must not undo it.</summary>
     public void KeepMutedAfterDeafen()
     {
         if (_liveBeforeDeafen == null) return;
+        _stayMutedAfterDeafen = true;
         foreach (var ep in _endpoints) _liveBeforeDeafen[ep.Id] = false;
     }
 
@@ -414,7 +416,7 @@ internal sealed class AudioManager : IDisposable
     private bool Write(Endpoint ep, bool muted)
     {
         bool wasLive = Read(ep) == false;
-        if (muted) _liveBeforeDeafen?.TryAdd(ep.Id, wasLive);
+        if (muted) _liveBeforeDeafen?.TryAdd(ep.Id, wasLive && !_stayMutedAfterDeafen);
         bool accepted = ep.Mic.SetMute(muted);
         // Noted before the check below, which can fail even though the mute worked.
         if (accepted && muted && wasLive) ep.MutedByUs = true;

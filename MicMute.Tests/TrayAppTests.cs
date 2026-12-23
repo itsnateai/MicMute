@@ -182,6 +182,35 @@ public class TrayAppTests
     });
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void SwitchingToALiveMicWhileDeafenedKeepsTheUserMuted(bool mutedByHandWhileDeafened) => Run("", app =>
+    {
+        if (!mutedByHandWhileDeafened) app.Press();
+        app.Deafen();
+        if (mutedByHandWhileDeafened) { app.Press(); app.Press(); }
+        app.Pick("B");
+        app.Deafen();
+        Assert.IsTrue(_b.Muted && app.IconMuted);
+    });
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void AMuteByHandWhileDeafenedThatFailsAtFirstStillSticks(bool undeafenBeforeItWorks) => Run("", app =>
+    {
+        app.Deafen();
+        app.Press(); // live again
+        _a.IgnoresMute = true;
+        app.Press(); // mute, which fails
+        if (undeafenBeforeItWorks) app.Deafen();
+        _a.IgnoresMute = false;
+        app.Tick();
+        if (!undeafenBeforeItWorks) app.Deafen();
+        Assert.IsTrue(_a.Muted && app.IconMuted);
+    });
+
+    [TestMethod]
     public void AnAbortedDeafenKeepsAnEarlierMuteRequestGoing() => Run("", app =>
     {
         _a.IgnoresMute = true;
