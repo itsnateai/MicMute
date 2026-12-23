@@ -23,7 +23,6 @@ internal sealed class TrayApp : Form
     private bool _muted;
     private bool _deafened;
     private bool _speakerWasMuted;
-    private bool _mutedBeforeDeafen;
     private bool _lockDebounce;
     private bool _flashing;
     private int _flashCount;
@@ -77,7 +76,6 @@ internal sealed class TrayApp : Form
     private bool _muteOnReconnect;
     private int _muteLockFightBackFails;
     private bool _muteLockFightBackTooltipShown;
-    private bool _earlierMicWarned;
 
     private bool _disposed;
     private bool _shuttingDown;
@@ -108,10 +106,9 @@ internal sealed class TrayApp : Form
 
         _audio = audio;
         // Unmuting on exit covers a mic that was already muted at launch, because
-        // a shutdown while muted looks the same. With every mic under control some
-        // may be muted on purpose, so there we want a sign that it was us.
-        _audio.AdoptMuted = _config.DeviceId != Config.AllMics
-            || StartupMute(_config.Mode, _config.StartMuted, _config.LastMuteState) == true;
+        // a shutdown while muted looks the same. Not with every mic under control:
+        // some of those may be muted on purpose.
+        _audio.AdoptMuted = _config.DeviceId != Config.AllMics;
 
         // Load icons
         LoadIcons();
@@ -668,6 +665,7 @@ internal sealed class TrayApp : Form
         if (_deafened)
         {
             _audio.SetSpeakerMute(_speakerWasMuted);
+            _audio.ForgetDeafen();
             _deafened = false;
             _tooltipDirty = true;
         }
@@ -743,6 +741,8 @@ internal sealed class TrayApp : Form
         }
 
         _muted = newState;
+        if (_muted)
+            _audio.KeepMutedAfterDeafen();
         RememberMute();
         SyncTrayIcon();
         ShowOsd();
@@ -906,10 +906,9 @@ internal sealed class TrayApp : Form
             bool externalMuted = currentMute.Value;
             if (_config.MuteLock && _muted && externalMuted)
             {
-                bool held = _audio.RemuteEarlierMics();
-                if (!held && !_earlierMicWarned)
-                    ShowTimedTooltip("\u26a0 A mic you used earlier was unmuted and MicMute\ncouldn't mute it again. It may be live.", 8000);
-                _earlierMicWarned = !held;
+                bool alreadyWarned = _audio.EarlierMicLive;
+                if (!_audio.RemuteEarlierMics() && !alreadyWarned)
+                    ShowLiveWarning("\u26a0 A mic you used earlier was unmuted and MicMute\ncouldn't mute it again. It may be live.");
             }
             if (externalMuted != _muted)
             {
@@ -958,10 +957,14 @@ internal sealed class TrayApp : Form
                                     ? "\u26a0 MicMute couldn't keep your mic muted. It may be live.\nMicMute will keep trying."
                                     : "MicMute couldn't keep your mic unmuted.\nTry Tray \u2192 Reinit Mic.",
                                 8000);
-                            // Show what the mic is really doing. A failed mute stays
-                            // pending, so it is still retried from here on.
-                            _muted = externalMuted;
-                            SyncTrayIcon();
+                            // Never show a live mic as muted. The mute stays pending, so
+                            // it is still retried. A mic we can't unmute keeps being
+                            // retried here, so what we want has to stay in _muted.
+                            if (_muted)
+                            {
+                                _muted = false;
+                                SyncTrayIcon();
+                            }
                             FlashIcon();
                         }
 
@@ -1400,7 +1403,7 @@ internal sealed class TrayApp : Form
                     ShowTimedTooltip("No microphone available \u2014 deafen aborted.\nTry Tray \u2192 Reinit Mic.", 5000);
                 return;
             }
-            _mutedBeforeDeafen = current.Value;
+            _audio.BeginDeafen();
 
             // Enter deafen — CRITICAL: if the mic-mute step fails, ABORT.
             // We must never show "DEAFENED — mic + speakers muted" while the
@@ -1411,7 +1414,9 @@ internal sealed class TrayApp : Form
 
             if (!SetMuteState(true))
             {
-                _audio.CancelPendingMute(); // aborted means nothing changes later either
+                _audio.AbortDeafen();
+                _muted = _audio.GetMute() ?? false;
+                SyncTrayIcon();
                 Log.Error("Deafen aborted: mic mute failed — NOT muting speakers, NOT setting deafen flag");
                 ShowTimedTooltip(
                     "Couldn't mute microphone \u2014 deafen aborted.\nTry Tray \u2192 Reinit Mic.", 5000);
@@ -1434,13 +1439,26 @@ internal sealed class TrayApp : Form
         {
             // Exit deafen — best-effort. If mic-unmute fails the user still
             // wants speakers restored, and they'll see a warning about the mic.
-            // The mic goes back to how it was: one that was muted stays muted, and
-            // push-to-talk is only live while the key is held or sticky is on.
-            bool micOk = true;
+            // Each mic goes back to how it was. Push-to-talk is only live while the
+            // key is held or sticky is on.
+            bool micOk;
             if (_config.Mode == "push-to-talk")
+            {
+                _audio.ForgetDeafen();
                 micOk = SetMuteState(!(_pttUniversalDown || _pttStickyUnmuted), true);
-            else if (!_mutedBeforeDeafen)
-                micOk = SetMuteState(false);
+            }
+            else
+            {
+                bool wasMuted = _muted;
+                micOk = _audio.EndDeafen();
+                _muted = _audio.GetMute() ?? false;
+                RememberMute();
+                if (_muted != wasMuted)
+                {
+                    ShowOsd();
+                    PlayFeedback();
+                }
+            }
             try { _audio.SetSpeakerMute(_speakerWasMuted); }
             catch (Exception ex) { Log.Error("SetSpeakerMute restore failed during deafen-exit", ex); }
 
@@ -2007,7 +2025,7 @@ internal sealed class TrayApp : Form
         // the 3s cap that used to be here.
         // Null-guard: _osdForm may not exist yet during early ctor paths.
         if (Environment.TickCount64 < _liveWarningUntil
-            && (_audio.MutePending || _audio.UncontrolledNames != ""))
+            && _audio.MayBeLive)
         {
             text = _liveWarning + "\n" + text;
             durationMs = LiveWarningMs;

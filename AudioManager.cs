@@ -69,6 +69,10 @@ internal sealed class AudioManager : IDisposable
     // Mics we muted and then stopped controlling. Unmuted again on exit.
     private readonly HashSet<string> _restoreOnExit = new();
 
+    // While deafened: every mic we touched, and whether it was live beforehand.
+    private Dictionary<string, bool> _liveBeforeDeafen;
+    private bool _pendingBeforeDeafen;
+
     private bool _connectedBefore;
     private bool _connectFailureLogged;
     private bool _disposed;
@@ -83,6 +87,11 @@ internal sealed class AudioManager : IDisposable
     /// live. Stays set until a mute works or the user asks to be unmuted.
     /// </summary>
     public bool MutePending { get; private set; }
+
+    /// <summary>Mute Lock couldn't mute an earlier mic again, so it may be live.</summary>
+    public bool EarlierMicLive { get; private set; }
+
+    public bool MayBeLive => MutePending || EarlierMicLive || UncontrolledNames != "";
 
     /// <summary>
     /// A mic that is already muted when we first connect was muted by us in an
@@ -224,6 +233,7 @@ internal sealed class AudioManager : IDisposable
         _endpoints.Clear();
         UsingFallback = false;
         MutePending = false;
+        EarlierMicLive = false;
     }
 
     /// <summary>
@@ -253,6 +263,7 @@ internal sealed class AudioManager : IDisposable
     public bool SetMute(bool muted)
     {
         MutePending = false;
+        EarlierMicLive = false;
         if (!HasEndpoint)
             return false;
 
@@ -263,11 +274,15 @@ internal sealed class AudioManager : IDisposable
 
             if (!ep.IsTarget && Read(ep) == null)
             {
-                // An earlier mic that has since been unplugged. Nothing to control.
-                if (ep.MutedByUs) _restoreOnExit.Add(ep.Id);
-                ep.Mic.Dispose();
-                _endpoints.Remove(ep);
-                continue;
+                if (!Reopen(ep))
+                {
+                    // An earlier mic that has since been unplugged. Nothing to control.
+                    if (ep.MutedByUs) _restoreOnExit.Add(ep.Id);
+                    ep.Mic.Dispose();
+                    _endpoints.Remove(ep);
+                    continue;
+                }
+                if (Write(ep, muted)) continue;
             }
             ok = false;
         }
@@ -278,7 +293,45 @@ internal sealed class AudioManager : IDisposable
     public bool GetSpeakerMute() => _system.GetSpeakerMute();
     public bool SetSpeakerMute(bool muted) => _system.SetSpeakerMute(muted);
 
-    public void CancelPendingMute() => MutePending = false;
+    /// <summary>Remember which mics are live, so undeafen can put each one back.</summary>
+    public void BeginDeafen()
+    {
+        _pendingBeforeDeafen = MutePending;
+        // With a mute still being retried, the user wants to be muted either way.
+        _liveBeforeDeafen = _endpoints.ToDictionary(e => e.Id, e => Read(e) == false && !MutePending);
+    }
+
+    /// <summary>
+    /// Unmute the mics that were live before deafening. One that was muted then, or
+    /// was already muted when it came into use later, stays muted.
+    /// </summary>
+    public bool EndDeafen()
+    {
+        bool ok = true;
+        if (_liveBeforeDeafen != null)
+            foreach (var ep in _endpoints)
+                if (_liveBeforeDeafen.GetValueOrDefault(ep.Id)) ok &= Write(ep, false);
+        _liveBeforeDeafen = null;
+        MutePending = false;
+        return ok;
+    }
+
+    /// <summary>Deafen didn't work: undo it, but keep an earlier mute request going.</summary>
+    public void AbortDeafen()
+    {
+        EndDeafen();
+        MutePending = _pendingBeforeDeafen;
+    }
+
+    /// <summary>The user muted by hand while deafened, so undeafen must not undo it.</summary>
+    public void KeepMutedAfterDeafen()
+    {
+        if (_liveBeforeDeafen == null) return;
+        foreach (var ep in _endpoints) _liveBeforeDeafen[ep.Id] = false;
+    }
+
+    /// <summary>Forget the deafen without touching any mic.</summary>
+    public void ForgetDeafen() => _liveBeforeDeafen = null;
 
     /// <summary>
     /// For Mute Lock: mute again any earlier mic that something else unmuted. The
@@ -288,8 +341,32 @@ internal sealed class AudioManager : IDisposable
     {
         bool ok = true;
         foreach (var ep in _endpoints)
-            if (!ep.IsTarget && Read(ep) == false) ok &= Write(ep, true);
+        {
+            if (ep.IsTarget) continue;
+            bool? muted = Read(ep);
+            if (muted == null)
+            {
+                if (!Reopen(ep)) continue; // unplugged, so it can't be live
+                muted = Read(ep);
+            }
+            if (muted != true) ok &= Write(ep, true);
+        }
+        EarlierMicLive = !ok;
         return ok;
+    }
+
+    // A mic that can't be read may only have a dead handle. False if it's unplugged.
+    private bool Reopen(Endpoint ep)
+    {
+        using var session = _system.Open();
+        if (session == null || !session.IsActive(ep.Id)) return false;
+        var fresh = session.OpenMic(ep.Id);
+        if (fresh != null)
+        {
+            ep.Mic.Dispose();
+            ep.Mic = fresh;
+        }
+        return true;
     }
 
     /// <summary>
@@ -334,9 +411,10 @@ internal sealed class AudioManager : IDisposable
         return muted;
     }
 
-    private static bool Write(Endpoint ep, bool muted)
+    private bool Write(Endpoint ep, bool muted)
     {
         bool wasLive = Read(ep) == false;
+        if (muted) _liveBeforeDeafen?.TryAdd(ep.Id, wasLive);
         bool accepted = ep.Mic.SetMute(muted);
         // Noted before the check below, which can fail even though the mute worked.
         if (accepted && muted && wasLive) ep.MutedByUs = true;
