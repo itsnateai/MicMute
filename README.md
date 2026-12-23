@@ -103,7 +103,7 @@ Settings are stored in `MicMute.ini` (auto-created next to the exe):
 [General]
 Hotkey=#^+a
 SoundFeedback=0
-SoundVolume=100
+SoundVolume=50
 Mode=toggle
 OSD_Enabled=0
 OSD_WhileMuted=0
@@ -118,7 +118,7 @@ DeafenHotkey=
 |-----|---------|-------------|
 | `Hotkey` | `#^+a` | Main mute hotkey (`#`=Win, `^`=Ctrl, `!`=Alt, `+`=Shift) |
 | `SoundFeedback` | `0` | Play tone on mute/unmute |
-| `SoundVolume` | `100` | Feedback volume in percent (5-100) |
+| `SoundVolume` | `50` | Feedback volume in percent (5-100) |
 | `Mode` | `toggle` | `toggle` or `push-to-talk` |
 | `OSD_Enabled` | `0` | Show on-screen mute indicator |
 | `OSD_WhileMuted` | `0` | Keep the indicator up while the mic is muted |
