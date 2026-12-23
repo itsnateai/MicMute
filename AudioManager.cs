@@ -275,6 +275,7 @@ internal sealed class AudioManager : IDisposable
     {
         foreach (var ep in _endpoints)
         {
+            Read(ep); // one last look, in case it has gone live
             if (ep.MutedByUs) _leftMuted[ep.Id] = null;
             ep.Mic.Dispose();
         }
@@ -403,8 +404,8 @@ internal sealed class AudioManager : IDisposable
         foreach (string id in _bringBack.ToArray())
         {
             var ep = _endpoints.Find(e => e.Id == id);
-            bool letGo = false;
-            if (ep == null)
+            bool held = ep != null;
+            if (!held)
             {
                 if (!_leftMuted.TryGetValue(id, out var mic))
                 {
@@ -413,22 +414,22 @@ internal sealed class AudioManager : IDisposable
                 }
                 if (mic == null) continue; // away: later
                 ep = new Endpoint { Id = id, Mic = mic, MutedByUs = true };
-                letGo = _letGo.Contains(id);
-                if (!letGo)
-                {
-                    // It's about to go live, so it has to follow the next mute.
-                    _leftMuted.Remove(id);
-                    _endpoints.Add(ep);
-                }
             }
             if (Read(ep) == null) Reopen(ep);
-            if (letGo) _leftMuted[id] = ep.Mic; // it may be a new handle
+            if (!held) _leftMuted[id] = ep.Mic; // it may be a new handle
             if (Read(ep) == null) continue; // later
+            if (!held && !_letGo.Contains(id))
+            {
+                // It's about to go live, so it has to follow the next mute.
+                _leftMuted.Remove(id);
+                _endpoints.Add(ep);
+                held = true;
+            }
 
             bool done = !ep.MutedByUs || Write(ep, false);
             ok &= done;
             if (done) _bringBack.Remove(id);
-            if (letGo && done) TakeLeftMuted(id);
+            if (!held && done) TakeLeftMuted(id);
         }
         return ok;
     }

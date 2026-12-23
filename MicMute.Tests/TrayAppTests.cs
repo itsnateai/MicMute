@@ -374,6 +374,20 @@ public class TrayAppTests
     });
 
     [TestMethod]
+    public void ADefaultHeadsetComesBackLiveWhenTheCallsMicStoodIn() => Run("", app =>
+    {
+        app.Windows.Calls = "B";
+        app.Tick();
+        app.Deafen();
+        _a.Plugged = false; // still named as the default, so it can't be opened
+        _a.BreakOpenHandles();
+        app.Tick();
+        app.Deafen(); // within a second of that
+        PlugIn(app, _a, asDefault: false);
+        Assert.IsFalse(_a.Muted || _b.Muted || app.IconMuted);
+    });
+
+    [TestMethod]
     public void AHeadsetThatWontUnmuteAtFirstIsTriedAgain() => Run("", app =>
     {
         app.Deafen();
@@ -866,6 +880,23 @@ public class TrayAppTests
             app.Tick();
             Assert.IsFalse(_a.Muted);
             Assert.AreEqual("B", File.ReadAllText(_record));
+        });
+    }
+
+    [TestMethod]
+    public void ExitSavesTheRecordEvenJustAfterAFailedSave()
+    {
+        Run("", app =>
+        {
+            app.Press();
+            using (File.Open(_record, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                app.Press(); // unmute, and the record is locked
+                app.Tick();
+            }
+            Assert.AreEqual("A", File.ReadAllText(_record));
+            app.Exit();
+            Assert.AreEqual("", File.ReadAllText(_record));
         });
     }
 

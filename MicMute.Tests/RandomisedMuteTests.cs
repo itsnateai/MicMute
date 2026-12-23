@@ -68,7 +68,7 @@ public class RandomisedMuteTests
                 audio.SetMute(true);
                 ForgetReturning();
             }
-            if (!want) audio.BringBackMics();
+            else audio.BringBackMics();
             wantMuted = audio.GetMute() ?? false;
         }
 
