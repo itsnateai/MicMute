@@ -83,7 +83,7 @@ Releases publish a `SHA256SUMS` file alongside the exe. The in-app **Update** bu
 
 **Sticky PTT**: In Push-to-Talk mode, left-click the tray icon to unmute and pause the hotkey. A persistent indicator stays on screen until you left-click again to re-mute. Useful for holding the mic open during a long conversation without holding a key.
 
-**Deafen**: Assign a separate hotkey in Settings. Mutes both mic and speakers. Press again to put both back as they were.
+**Deafen**: Assign a separate hotkey in Settings. Mutes both mic and speakers. Press again to put both back as they were. In Push-to-Talk, the mic goes back to off until you hold the key.
 
 ### Tray Menu
 

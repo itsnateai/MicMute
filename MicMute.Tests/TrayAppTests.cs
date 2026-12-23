@@ -138,6 +138,93 @@ public class TrayAppTests
     });
 
     [TestMethod]
+    public void UndeafenRestoresEachMicSeparately()
+    {
+        _b.Muted = true;
+        Run("DeviceId=*", app =>
+        {
+            app.Deafen();
+            Assert.IsTrue(_a.Muted && _b.Muted);
+            app.Deafen();
+            Assert.IsFalse(_a.Muted);
+            Assert.IsTrue(_b.Muted, "was muted before");
+        });
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void UndeafenAfterSwitchingMicUsesTheNewMicsOwnState(bool newMicWasMuted)
+    {
+        _b.Muted = newMicWasMuted;
+        Run("", app =>
+        {
+            app.Deafen();
+            app.Pick("B");
+            Assert.IsTrue(_b.Muted);
+            app.Deafen();
+            Assert.AreEqual(newMicWasMuted, _b.Muted);
+            Assert.AreEqual(newMicWasMuted, app.IconMuted);
+        });
+    }
+
+    [TestMethod]
+    public void MutingByHandWhileDeafenedOutlastsTheDeafen() => Run("MuteLock=1", app =>
+    {
+        app.Deafen();
+        app.Press();
+        app.Press();
+        _a.Muted = false; // another app, and Mute Lock mutes it again
+        app.Tick();
+        Assert.IsTrue(_a.Muted);
+        app.Deafen();
+        Assert.IsTrue(_a.Muted);
+    });
+
+    [TestMethod]
+    public void AnAbortedDeafenKeepsAnEarlierMuteRequestGoing() => Run("", app =>
+    {
+        _a.IgnoresMute = true;
+        app.Press();
+        app.Deafen();
+        Assert.IsFalse(app.Windows.SpeakersMuted);
+        _a.IgnoresMute = false;
+        app.Tick();
+        Assert.IsTrue(_a.Muted && app.IconMuted);
+    });
+
+    [TestMethod]
+    public void AnAbortedDeafenUndoesTheMicsItDidMute() => Run("DeviceId=*", app =>
+    {
+        _b.IgnoresMute = true;
+        app.Deafen();
+        Assert.IsFalse(_a.Muted || _b.Muted || app.IconMuted);
+    });
+
+    [TestMethod]
+    public void MuteLockKeepsTryingToUnmute() => Run("MuteLock=1", app =>
+    {
+        _a.Muted = _a.IgnoresMute = true; // another app mutes it and it won't come back
+        app.Tick(6);
+        _a.IgnoresMute = false;
+        app.Tick();
+        Assert.IsFalse(_a.Muted);
+    });
+
+    [TestMethod]
+    public void AnEarlierMicWarningIsNotCovered() => Run("MuteLock=1", app =>
+    {
+        app.Press();
+        app.Windows.Default = app.Windows.Calls = "B";
+        app.Tick();
+        _a.Muted = false;
+        _a.IgnoresMute = true;
+        app.Tick();
+        app.Reinit();
+        StringAssert.Contains(app.Bubble, "may be live");
+    });
+
+    [TestMethod]
     public void AFailedMuteIsRetriedAndTheIconNeverLies() => Run("", app =>
     {
         _a.IgnoresMute = true;

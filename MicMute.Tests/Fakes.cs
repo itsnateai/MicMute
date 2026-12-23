@@ -13,7 +13,9 @@ internal sealed class FakeMic(string id)
     public readonly string Id = id;
     public bool Muted, Plugged = true;
     public bool RefusesOpen, IgnoresMute, FailsRead, FailsReadAfterWrite;
-    public int OpenHandles;
+    public int OpenHandles, Generation;
+    /// <summary>Like a restart of the Windows audio service.</summary>
+    public void BreakOpenHandles() => Generation++;
 }
 
 internal sealed class FakeWindows(params FakeMic[] mics) : IMicSystem, IMicSession
@@ -40,18 +42,20 @@ internal sealed class FakeWindows(params FakeMic[] mics) : IMicSystem, IMicSessi
     private sealed class Handle : IMicHandle
     {
         private readonly FakeMic _mic;
+        private readonly int _generation;
         private bool _disposed;
-        public Handle(FakeMic mic) { _mic = mic; mic.OpenHandles++; }
+        private bool Dead => _generation != _mic.Generation || !_mic.Plugged;
+        public Handle(FakeMic mic) { _mic = mic; _generation = mic.Generation; mic.OpenHandles++; }
         public string Name => "Mic " + _mic.Id;
         public bool? GetMute()
         {
             Assert.IsFalse(_disposed, "read after release");
-            return _mic.FailsRead || !_mic.Plugged ? null : _mic.Muted;
+            return _mic.FailsRead || Dead ? null : _mic.Muted;
         }
         public bool SetMute(bool muted)
         {
             Assert.IsFalse(_disposed, "write after release");
-            if (!_mic.Plugged) return false;
+            if (Dead) return false;
             if (!_mic.IgnoresMute) _mic.Muted = muted;
             if (_mic.FailsReadAfterWrite) _mic.FailsRead = true;
             return true;

@@ -9,12 +9,12 @@ All notable changes to MicMute are documented here.
 A safety release: MicMute should never let you think you are muted when you aren't.
 
 ### Fixed
-- **Undeafen no longer turns on a mic you had muted.** The mic goes back to how it was before you deafened. In push-to-talk it stays off until you hold the key.
+- **Undeafen no longer turns on a mic you had muted.** Each mic goes back to how it was before you deafened. In push-to-talk it stays off until you hold the key.
 - **A mute that fails is tried again every second** until it works, and the icon shows the mic as live until then. Before, you got one warning and it was up to you.
 - **MicMute says so when Windows won't let it control one of your mics.** Deafen, the icon's tooltip and the on-screen bubble could say everything was muted. If it was your only mic, MicMute said there was no microphone at all.
 - **Mute Lock also covers a mic you used earlier in the session.** Another app could unmute it without MicMute noticing.
 - **Nothing covers a warning that your mic may be live.** "Microphone reinitialised" or a hotkey message could replace it before you read it.
-- **Exit unmutes only the mics MicMute muted.** A mic you muted in Windows while MicMute was running stays muted. With several mics, one could also be left muted after exit.
+- **Exit unmutes only the mics MicMute muted.** A mic you muted in Windows while MicMute was running stays muted. With several mics, one could also be left muted after exit. With All Microphones, a mic that was already muted when MicMute started stays muted too, unless you unmute and mute it from MicMute.
 - **Start unmuted, and "remember last", now apply to every mic** when more than one is controlled.
 - **The push-to-talk key works again after another app mutes you** while the mic was held open by clicking the tray icon.
 - A quick second press of the hotkey in a full-screen game is no longer missed.

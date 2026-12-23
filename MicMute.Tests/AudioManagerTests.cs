@@ -116,6 +116,29 @@ public class AudioManagerTests
     }
 
     [TestMethod]
+    public void AnEarlierMicWithADeadHandleIsReopenedAndMuted()
+    {
+        _audio.Connect("");
+        _windows.Default = _windows.Calls = "B";
+        _audio.Connect("");
+        _audio.SetMute(true);
+        _a.Muted = false;
+        _a.BreakOpenHandles();
+        Assert.IsTrue(_audio.RemuteEarlierMics());
+        Assert.IsTrue(_a.Muted);
+
+        _a.Muted = false;
+        _a.BreakOpenHandles();
+        Assert.IsTrue(_audio.SetMute(true));
+        Assert.IsTrue(_a.Muted);
+
+        _a.FailsRead = true; // there, but can't be checked: not a success
+        Assert.IsFalse(_audio.RemuteEarlierMics());
+        Assert.IsTrue(_audio.EarlierMicLive);
+        Assert.IsFalse(_audio.SetMute(true));
+    }
+
+    [TestMethod]
     public void ExitUnmutesOnlyWhatWeMuted()
     {
         _b.Muted = true; // muted on purpose, before MicMute
@@ -210,17 +233,19 @@ public class AudioManagerTests
     public void StartupPreference(string mode, string startMuted, bool last, bool? expected) =>
         Assert.AreEqual(expected, TrayApp.StartupMute(mode, startMuted, last));
 
-    // The real Windows calls, without changing any mic's state.
+    // Reads the real mic and never changes it. Off unless asked for, so that the
+    // normal run doesn't depend on hardware.
     [TestMethod]
     public void RealWindowsAudioCanBeRead()
     {
+        if (Environment.GetEnvironmentVariable("MICMUTE_HARDWARE_TESTS") != "1")
+            Assert.Inconclusive("set MICMUTE_HARDWARE_TESTS=1 to run");
         using var real = new AudioManager();
         if (real.Connect("") == MicLink.None)
             Assert.Inconclusive("no microphone on this machine");
         bool? before = real.GetMute();
         Assert.IsNotNull(before);
         Assert.AreNotEqual("", real.TargetNames);
-        if (before == true) Assert.IsTrue(real.SetMute(true));
         Assert.AreEqual(MicLink.Unchanged, real.Connect(""));
         Assert.AreEqual(MicLink.Unchanged, real.Connect("", reopen: true));
         Assert.AreEqual(before, real.GetMute());

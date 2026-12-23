@@ -141,6 +141,12 @@ jobs:
               sleep "$RETRY_SLEEP"
             fi
           done
+          # WinGet only needs the full exe and chains off this run succeeding, so a
+          # missing small exe is flagged without holding that up.
+          if [ "$PRI_STATE" = "uploaded" ] && [ "$SUM_STATE" = "uploaded" ] && [ "$IS_DRAFT" != "true" ]; then
+            echo "::warning::Release ${TAG} is missing ${SMALL_ASSET} (${SMALL_STATE:-MISSING}); upload it by hand"
+            exit 0
+          fi
           echo "::error::Release ${TAG} not verified after ${RETRY_MAX} attempts. primary=${PRI_STATE:-MISSING} small=${SMALL_STATE:-MISSING} sum=${SUM_STATE:-MISSING} draft=${IS_DRAFT:-?}"
           echo "--- Last API response or error body (first 2000 chars) ---"
           printf '%s\n' "${JSON:0:2000}"
