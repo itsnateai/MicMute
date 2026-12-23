@@ -201,7 +201,8 @@ public class RandomisedMuteTests
                     Connect(audio.GetMute() == null, false);
                     if (wantMuted) audio.RemuteEarlierMics();
                     mustReturn.RemoveWhere(m => !m.Muted || unsure.Contains(m) || windows.CannotTellIfActive);
-                    if (!wantMuted && !deafened && mustReturn.FirstOrDefault(m => m.Plugged) is { } stuck)
+                    // With no mic in use it waits: the hotkey couldn't mute it again.
+                    if (audio.HasEndpoint && !wantMuted && !deafened && mustReturn.FirstOrDefault(m => m.Plugged) is { } stuck)
                     { steps.Add(step); Fail($"{stuck.Id} came back but stayed muted"); }
                     break;
             }

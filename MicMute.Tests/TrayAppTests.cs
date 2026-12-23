@@ -1,5 +1,7 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 
 namespace MicMute.Tests;
 
@@ -919,16 +921,29 @@ public class TrayAppTests
     }
 
     [TestMethod]
-    public void ARecordThatIsLockedAtLaunchIsReadLaterAndNeverOverwritten()
+    [DataRow(false)]
+    [DataRow(true)] // Windows would let us replace this one
+    public void ARecordThatCantBeReadAtLaunchIsReadLaterAndNeverOverwritten(bool notAllowed)
     {
         _b.Muted = true; // MicMute's, from last time
         _a.Muted = true; // on purpose
         File.WriteAllText(_record, "B");
-        var locked = File.Open(_record, FileMode.Open, FileAccess.Read, FileShare.None);
+        var file = new FileInfo(_record);
+        var deny = new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!, FileSystemRights.ReadData, AccessControlType.Deny);
+        void Deny(bool on)
+        {
+            var rules = file.GetAccessControl();
+            if (on) rules.AddAccessRule(deny); else rules.RemoveAccessRule(deny);
+            file.SetAccessControl(rules);
+        }
+        FileStream? locked = null;
+        if (notAllowed) Deny(true);
+        else locked = File.Open(_record, FileMode.Open, FileAccess.Read, FileShare.None);
         Run("", app =>
         {
             app.Tick(2);
-            locked.Dispose();
+            if (notAllowed) Deny(false);
+            locked?.Dispose();
             Assert.AreEqual("B", File.ReadAllText(_record));
             app.Tick();
             app.Exit();
