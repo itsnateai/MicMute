@@ -56,11 +56,12 @@ internal sealed class AudioManager : IDisposable
         public nint Volume;
         public bool IsTarget;
         public bool LastMuted;
+        public bool MutedByUs; // it was live when we muted it
     }
 
     private List<Endpoint> _endpoints = new();
 
-    // Mics we stopped controlling while they were muted. Unmuted again on exit.
+    // Mics we muted and then stopped controlling. Unmuted again on exit.
     private readonly HashSet<string> _restoreOnExit = new();
 
     private bool _connectFailureLogged;
@@ -70,6 +71,9 @@ internal sealed class AudioManager : IDisposable
 
     /// <summary>True when the chosen mic is missing and the Windows default is standing in.</summary>
     public bool UsingFallback { get; private set; }
+
+    /// <summary>Names of mics we should control but can't open. They may be live. Empty if none.</summary>
+    public string UncontrolledNames { get; private set; } = "";
 
     /// <summary>Names of the mics currently in charge, for notifications.</summary>
     public string TargetNames =>
@@ -121,10 +125,15 @@ internal sealed class AudioManager : IDisposable
             var oldTargets = previous.Where(e => e.IsTarget).Select(e => e.Id).ToHashSet();
 
             var next = new List<Endpoint>();
+            var uncontrolled = new List<string>();
             foreach (string id in ids)
             {
                 var ep = (reopen ? null : previous.Find(e => e.Id == id)) ?? Open(pEnum, id);
-                if (ep == null) continue;
+                if (ep == null)
+                {
+                    uncontrolled.Add(GetName(pEnum, id));
+                    continue;
+                }
                 ep.IsTarget = true;
                 next.Add(ep);
             }
@@ -138,7 +147,7 @@ internal sealed class AudioManager : IDisposable
                 var ep = dropOthers ? null : reopen ? Open(pEnum, old.Id) : old;
                 if (ep == null)
                 {
-                    if (old.LastMuted) _restoreOnExit.Add(old.Id);
+                    if (old.MutedByUs) _restoreOnExit.Add(old.Id);
                     continue;
                 }
                 ep.IsTarget = false;
@@ -148,7 +157,17 @@ internal sealed class AudioManager : IDisposable
             foreach (var old in previous)
                 if (!next.Contains(old)) Marshal.Release(old.Volume);
             foreach (var ep in next)
-                _restoreOnExit.Remove(ep.Id);
+            {
+                // A reopened mic is a new object; keep the fact that we muted it.
+                bool ours = _restoreOnExit.Remove(ep.Id)
+                    || previous.Exists(e => e.Id == ep.Id && e.MutedByUs);
+                ep.MutedByUs = ours && ep.LastMuted;
+            }
+
+            string names = string.Join(" + ", uncontrolled);
+            if (names != UncontrolledNames && names != "")
+                Log.Warn($"Can't control '{names}'; it may be live");
+            UncontrolledNames = names;
 
             _endpoints = next;
             _connectFailureLogged = false;
@@ -179,11 +198,12 @@ internal sealed class AudioManager : IDisposable
     {
         foreach (var ep in _endpoints)
         {
-            if (ep.LastMuted) _restoreOnExit.Add(ep.Id);
+            if (ep.MutedByUs) _restoreOnExit.Add(ep.Id);
             Marshal.Release(ep.Volume);
         }
         _endpoints.Clear();
         UsingFallback = false;
+        UncontrolledNames = "";
     }
 
     /// <summary>
@@ -223,7 +243,7 @@ internal sealed class AudioManager : IDisposable
             if (!ep.IsTarget && Read(ep) == null)
             {
                 // An earlier mic that has since been unplugged. Nothing to control.
-                if (ep.LastMuted) _restoreOnExit.Add(ep.Id);
+                if (ep.MutedByUs) _restoreOnExit.Add(ep.Id);
                 Marshal.Release(ep.Volume);
                 _endpoints.Remove(ep);
                 continue;
@@ -242,7 +262,7 @@ internal sealed class AudioManager : IDisposable
     public void RestoreReleasedMics()
     {
         foreach (var ep in _endpoints)
-            if (!ep.IsTarget && ep.LastMuted) Write(ep, false);
+            if (!ep.IsTarget && ep.MutedByUs) Write(ep, false);
 
         if (_restoreOnExit.Count == 0) return;
         nint pEnum = CreateEnumerator(out _);
@@ -284,7 +304,11 @@ internal sealed class AudioManager : IDisposable
     {
         try
         {
-            return ComCall_SetMute(ep.Volume, muted ? 1 : 0) >= 0 && Read(ep) == muted;
+            bool wasLive = Read(ep) == false;
+            if (ComCall_SetMute(ep.Volume, muted ? 1 : 0) < 0 || Read(ep) != muted)
+                return false;
+            ep.MutedByUs = muted && (wasLive || ep.MutedByUs);
+            return true;
         }
         catch (Exception ex)
         {
@@ -338,6 +362,18 @@ internal sealed class AudioManager : IDisposable
         int hr = ComCall_GetDevice(pEnum, id, out nint pDev);
         if (hr < 0 || pDev == 0) return false;
         try { return ComCall_GetState(pDev, out int state) >= 0 && state == DEVICE_STATE_ACTIVE; }
+        finally { Marshal.Release(pDev); }
+    }
+
+    private static string GetName(nint pEnum, string id)
+    {
+        int hr = ComCall_GetDevice(pEnum, id, out nint pDev);
+        if (hr < 0 || pDev == 0) return "a microphone";
+        try
+        {
+            string name = GetDeviceFriendlyName(pDev);
+            return string.IsNullOrEmpty(name) ? "a microphone" : name;
+        }
         finally { Marshal.Release(pDev); }
     }
 
