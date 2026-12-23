@@ -4,6 +4,16 @@
 
 All notable changes to MicMute are documented here.
 
+## [2.4.2] - Unreleased
+
+### Fixed
+- **Undeafen brings your headset mic back if it dropped out while you were deafened.** It stayed muted when it reconnected if another mic was plugged in. The same goes for switching to another mic and back.
+- **Exit and undeafen no longer undo a mute that another app made just before MicMute's own.** Windows now tells MicMute whether its mute changed anything.
+- **Exit leaves the calls mic muted if only that one was muted when MicMute started.** It was taken for a leftover from an earlier session.
+- **Exit unmutes a mic left muted by an earlier session even if Windows audio restarted just before.**
+- **A deafen that fails no longer mutes a mic you used earlier** when you hadn't asked for a mute.
+- With Mute Lock, the warning that an earlier mic may be live ends as soon as it is muted again.
+
 ## [2.4.1] - 2026-12-23
 
 A safety release: MicMute should never let you think you are muted when you aren't.

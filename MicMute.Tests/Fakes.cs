@@ -13,10 +13,11 @@ internal sealed class FakeMic(string id)
     public readonly string Id = id;
     public bool Muted, Plugged = true;
     public bool RefusesOpen, IgnoresMute, FailsRead, FailsReadAfterWrite;
+    public bool AnotherAppMutesFirst; // in the moment before our next mute
     public bool MutedByApp; // who made the current mute
     public int OpenHandles, Generation, OpenedGeneration;
     /// <summary>Whether the app holds a working handle, so it can see changes others make.</summary>
-    public bool Watched => Plugged && OpenHandles > 0 && OpenedGeneration == Generation;
+    public bool Watched => Plugged && !FailsRead && OpenHandles > 0 && OpenedGeneration == Generation;
     /// <summary>Like a restart of the Windows audio service.</summary>
     public void BreakOpenHandles() => Generation++;
 }
@@ -55,13 +56,21 @@ internal sealed class FakeWindows(params FakeMic[] mics) : IMicSystem, IMicSessi
             Assert.IsFalse(_disposed, "read after release");
             return _mic.FailsRead || Dead ? null : _mic.Muted;
         }
-        public bool SetMute(bool muted)
+        public bool SetMute(bool muted, out bool changed)
         {
+            changed = false;
             Assert.IsFalse(_disposed, "write after release");
             if (Dead) return false;
+            if (muted && _mic.AnotherAppMutesFirst)
+            {
+                _mic.AnotherAppMutesFirst = false;
+                // While it can't be read, the app can't know it had gone live before this.
+                if (!_mic.Muted) { _mic.Muted = true; _mic.MutedByApp &= _mic.FailsRead; }
+            }
             if (!_mic.IgnoresMute)
             {
-                if (_mic.Muted != muted) _mic.MutedByApp = muted;
+                changed = _mic.Muted != muted;
+                if (changed) _mic.MutedByApp = muted;
                 _mic.Muted = muted;
             }
             if (_mic.FailsReadAfterWrite) _mic.FailsRead = true;

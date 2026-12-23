@@ -917,6 +917,8 @@ internal sealed class TrayApp : Form
                     ShowLiveWarning("\u26a0 A mic you used earlier was unmuted and MicMute\ncouldn't mute it again. It may be live.");
                 if (_audio.EarlierMicLive != alreadyWarned)
                     SyncTrayIcon(); // the tooltip and bubble say so for as long as it lasts
+                if (alreadyWarned && !_audio.EarlierMicLive && Environment.TickCount64 < _liveWarningUntil)
+                    ShowTimedTooltip("The mic you used earlier isn't live any more.", 3000);
             }
             if (externalMuted != _muted)
             {
