@@ -23,14 +23,16 @@ public class RandomisedMuteTests
         var random = new Random(seed);
         var mics = new[] { new FakeMic("A"), new FakeMic("B"), new FakeMic("C") };
         foreach (var mic in mics) mic.Muted = random.Next(4) == 0;
-        var launchedMuted = mics.Where(m => m.Muted).ToHashSet();
+        // Sometimes the first mic only turns up later.
+        if (random.Next(8) == 0) foreach (var mic in mics) mic.Plugged = false;
+        var leftMuted = new HashSet<FakeMic>(); // taken to be from an earlier session
         var windows = new FakeWindows(mics);
         string chosen = random.Next(3) switch { 0 => "", 1 => Config.AllMics, _ => "B" };
         bool adopt = chosen != Config.AllMics;
         var audio = new AudioManager(windows) { AdoptMuted = adopt };
-        var steps = new List<string> { $"start '{chosen}' muted at launch: {string.Join(",", launchedMuted.Select(m => m.Id))}" };
+        var steps = new List<string> { $"start '{chosen}' muted: {string.Join(",", mics.Where(m => m.Muted).Select(m => m.Id))} plugged={mics[0].Plugged}" };
 
-        bool wantMuted = false, deafened = false, mutedByHand = false;
+        bool connected = false, wantMuted = false, deafened = false, mutedByHand = false;
         var liveSinceDeafen = new HashSet<FakeMic>();
 
         void Fail(string why) => Assert.Fail($"seed {seed}: {why}\n{string.Join("\n", steps)}\n" +
@@ -42,6 +44,13 @@ public class RandomisedMuteTests
             bool had = audio.HasEndpoint;
             bool want = wantMuted || audio.MutePending;
             var link = audio.Connect(chosen, reopen, picked);
+            if (link != MicLink.None && !connected)
+            {
+                connected = true;
+                // Only what it finds on first connecting, and never with every mic.
+                if (adopt && chosen != Config.AllMics)
+                    leftMuted.UnionWith(mics.Where(m => m.Watched && m.Muted));
+            }
             if (link == MicLink.None) { audio.Release(); if (deafened) { audio.ForgetDeafen(); deafened = false; } wantMuted = had && want; return; }
             if (link == MicLink.Changed || reopen) { if (want) audio.SetMute(true); }
             else if (audio.MutePending) audio.SetMute(true);
@@ -107,6 +116,7 @@ public class RandomisedMuteTests
                     if (mic.Watched) mic.MutedByApp = false;
                     if (!mic.Muted) liveSinceDeafen.Add(mic);
                     audio.GetMute();
+                    if (!mic.Muted && mic.Watched) leftMuted.Remove(mic); // it saw that
                     break;
                 case 7:
                     step = "default -> " + mic.Id;
@@ -154,7 +164,7 @@ public class RandomisedMuteTests
         audio.RestoreMutedMics();
         steps.Add("exit");
         for (int m = 0; m < mics.Length; m++)
-            if (atExit[m] && !mics[m].Muted && !ownedAtExit[m] && !(adopt && launchedMuted.Contains(mics[m])))
+            if (atExit[m] && !mics[m].Muted && !ownedAtExit[m] && !leftMuted.Contains(mics[m]))
                 Fail($"exit undid someone else's mute of {mics[m].Id}");
         audio.Dispose();
         if (mics.Sum(m => m.OpenHandles) != 0) Fail("leaked handles");
