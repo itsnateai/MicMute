@@ -77,16 +77,19 @@ internal sealed class TrayApp : Form
     private int _muteLockFightBackFails;
     private bool _muteLockFightBackTooltipShown;
 
+    private readonly MuteRecord _muteRecord;
+
     private bool _disposed;
     private bool _shuttingDown;
 
     // Static weak reference for AppDomain.ProcessExit best-effort cleanup (A2-F08).
     private static WeakReference<TrayApp> _liveInstance;
 
-    public TrayApp() : this(new Config(), new AudioManager()) { }
+    public TrayApp() : this(new Config(), new AudioManager(), new MuteRecord()) { }
 
-    internal TrayApp(Config config, AudioManager audio)
+    internal TrayApp(Config config, AudioManager audio, MuteRecord muteRecord)
     {
+        _muteRecord = muteRecord;
         // Hidden window — no taskbar presence
         ShowInTaskbar = false;
         WindowState = FormWindowState.Minimized;
@@ -108,7 +111,10 @@ internal sealed class TrayApp : Form
         // Unmuting on exit covers a mic that was already muted at launch, because
         // a shutdown while muted looks the same. Not with every mic under control:
         // some of those may be muted on purpose.
-        _audio.AdoptMuted = _config.DeviceId != Config.AllMics;
+        // With a record of what we muted there is no need to guess.
+        var mutedLastTime = _muteRecord.Load();
+        if (mutedLastTime != null) _audio.TakeOver(mutedLastTime);
+        _audio.AdoptMuted = mutedLastTime == null && _config.DeviceId != Config.AllMics;
 
         // Load icons
         LoadIcons();
@@ -549,7 +555,6 @@ internal sealed class TrayApp : Form
     /// </summary>
     private MicLink ConnectMic(bool reopen = false, bool picked = false, bool announce = false)
     {
-        bool ptt = _config.Mode == "push-to-talk";
         bool hadMic = _audio.HasEndpoint;
         bool wantMuted = hadMic ? _muted || _audio.MutePending : _muteOnReconnect;
 
@@ -569,13 +574,14 @@ internal sealed class TrayApp : Form
         if (link == MicLink.Unchanged && !reopen)
         {
             RetryMute();
-            if (!ptt && !wantMuted) _audio.BringBackMics();
+            if (!wantMuted) _audio.BringBackMics();
             return link;
         }
 
         // Push-to-talk: live only while the key is held (or sticky is on).
         // Toggle: carry "muted" over to the new mic, but never unmute one, except
         // to finish an undeafen.
+        bool ptt = _config.Mode == "push-to-talk";
         bool talking = ptt && (_pttUniversalDown || _pttStickyUnmuted);
         if (talking)
             wantMuted = false;
@@ -1009,6 +1015,8 @@ internal sealed class TrayApp : Form
                 _muteLockFightBackFails = 0;
                 _muteLockFightBackTooltipShown = false;
             }
+
+            _muteRecord.Save(_audio.MutedByUs, keepOld: _config.Mode == "push-to-talk");
 
             // A3-F16: reset consecutive failure counter on any successful tick.
             _syncConsecutiveFails = 0;
@@ -2080,6 +2088,7 @@ internal sealed class TrayApp : Form
         }
 
         _audio.RestoreMutedMics();
+        _muteRecord.Save(_audio.MutedByUs);
 
         Application.Exit();
     }
