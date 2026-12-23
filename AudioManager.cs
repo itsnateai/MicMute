@@ -256,13 +256,15 @@ internal sealed class AudioManager : IDisposable
     }
 
     /// <summary>
-    /// Unmute mics we muted and then stopped controlling, so quitting doesn't
-    /// leave the user with a mic that is mysteriously silent.
+    /// Unmute every mic we muted, including ones we stopped controlling, so
+    /// quitting doesn't leave the user with a mic that is mysteriously silent.
     /// </summary>
-    public void RestoreReleasedMics()
+    public void RestoreMutedMics()
     {
+        // Targets too: with several mics, one going live elsewhere makes the
+        // group read as unmuted while the others are still muted by us.
         foreach (var ep in _endpoints)
-            if (!ep.IsTarget && ep.MutedByUs) Write(ep, false);
+            if (ep.MutedByUs) Write(ep, false);
 
         if (_restoreOnExit.Count == 0) return;
         nint pEnum = CreateEnumerator(out _);
