@@ -212,7 +212,7 @@ internal static class DiagRender
         osd.ShowOsd(muted: true, durationMs: 600_000);   // 10 min so auto-dismiss can't fire mid-capture
         Pump();
         var result = Capture(osd, Path.Combine(outDir, "Osd.png"));
-        osd.HidePersistent();
+        osd.Hide();
         return result;
     }
 

@@ -35,6 +35,11 @@ internal sealed class OsdForm : Form
 
     private bool _showMuted;
     private string _customText;
+
+    // Bubble that stays up until cleared. Timed notifications cover it briefly,
+    // then it comes back.
+    private string _pinnedText;
+    private bool _pinnedMuted;
     // Cached label measurement from the most recent ShowInternal() call.
     // OnPaint uses .Height to vertically centre the text against the pill,
     // which itself grows DPI-aware via Math.Max(28, _labelSize.Height + 10).
@@ -57,7 +62,10 @@ internal sealed class OsdForm : Form
             // fires after Dispose() would otherwise hit an ObjectDisposedException.
             if (_disposed) return;
             _dismissTimer.Stop();
-            Hide();
+            if (_pinnedText != null)
+                RenderPinned();
+            else
+                Hide();
         };
     }
 
@@ -92,22 +100,34 @@ internal sealed class OsdForm : Form
     }
 
     /// <summary>
-    /// Show the OSD until explicitly hidden. Used for sticky PTT "mic listening"
-    /// where the user needs a persistent indicator that the mic is hot.
+    /// Keep a bubble on screen until this is called again with null. Used for
+    /// "mic listening" (sticky PTT) and for the optional while-muted bubble.
     /// </summary>
-    public void ShowPersistent(string text, bool isMuted)
-    {
-        _showMuted = isMuted;
-        _customText = text;
-        ShowInternal(text, -1);
-    }
-
-    /// <summary>Hide a persistent OSD. Safe to call when not shown.</summary>
-    public void HidePersistent()
+    public void SetPinned(string text, bool isMuted)
     {
         if (_disposed || IsDisposed) return;
-        _dismissTimer.Stop();
-        if (Visible) Hide();
+        if (text == _pinnedText && isMuted == _pinnedMuted) return;
+        _pinnedText = text;
+        _pinnedMuted = isMuted;
+        RefreshPinned();
+    }
+
+    /// <summary>Redraw the pinned bubble, e.g. after the screen layout changed.</summary>
+    public void RefreshPinned()
+    {
+        if (_disposed || IsDisposed) return;
+        if (_dismissTimer.Enabled) return; // a notification is up; its timer brings us back
+        if (_pinnedText != null)
+            RenderPinned();
+        else if (Visible)
+            Hide();
+    }
+
+    private void RenderPinned()
+    {
+        _showMuted = _pinnedMuted;
+        _customText = _pinnedText;
+        ShowInternal(_pinnedText, -1);
     }
 
     private void ShowInternal(string displayText, int durationMs)
@@ -189,7 +209,7 @@ internal sealed class OsdForm : Form
             if (!Visible) Show();
 
             // durationMs <= 0 is the "persistent" sentinel — no auto-dismiss.
-            // Caller owns Hide() via HidePersistent().
+            // SetPinned(null) hides it.
             _dismissTimer.Stop();
             if (durationMs > 0)
             {

@@ -15,7 +15,10 @@ internal sealed class Config
     // Settings with defaults
     public string Hotkey = "#^+a";
     public bool SoundFeedback = false;
+    public int SoundVolume = 100; // percent
     public string Mode = "toggle"; // "toggle" or "push-to-talk"
+    // Empty = Windows default(s), AllMics = every connected mic, else one device ID.
+    public const string AllMics = "*";
     public string DeviceId = "";
     public string IconMuted = "";
     public string IconActive = "";
@@ -23,6 +26,7 @@ internal sealed class Config
     public string UnmuteSound = "";
     public bool MuteLock;
     public bool OsdEnabled;
+    public bool OsdWhileMuted; // keep the bubble up for as long as the mic is muted
     public int OsdDuration = 800;
     public string DeafenHotkey = "";
     // User-acknowledged hotkey conflicts — if the captured hotkey matches these
@@ -147,6 +151,11 @@ internal sealed class Config
 
         Hotkey = MigrateLegacyHotkey(ReadIni("Hotkey", Hotkey));
         SoundFeedback = ReadIni("SoundFeedback", "0") == "1";
+        string rawVolume = ReadIni("SoundVolume", "100");
+        if (int.TryParse(rawVolume, out int volume))
+            SoundVolume = Math.Clamp(volume, 5, 100);
+        else
+            Log.Warn($"Config: SoundVolume value '{rawVolume}' invalid, using default 100");
         string rawMode = ReadIni("Mode", Mode).Trim();
         if (rawMode == "toggle" || rawMode == "push-to-talk")
             Mode = rawMode;
@@ -162,6 +171,7 @@ internal sealed class Config
         UnmuteSound = SanitizePath(ReadIni("UnmuteSound", "").Trim());
         MuteLock = ReadIni("MuteLock", "0") == "1";
         OsdEnabled = ReadIni("OSD_Enabled", "0") == "1";
+        OsdWhileMuted = ReadIni("OSD_WhileMuted", "0") == "1";
         string rawOsdDur = ReadIni("OSD_Duration", "800");
         if (int.TryParse(rawOsdDur, out int dur))
             OsdDuration = Math.Clamp(dur, 500, 10000);
@@ -242,6 +252,7 @@ internal sealed class Config
         sb.AppendLine("[General]");
         sb.AppendLine("Hotkey=" + Hotkey);
         sb.AppendLine("SoundFeedback=" + (SoundFeedback ? "1" : "0"));
+        sb.AppendLine("SoundVolume=" + SoundVolume.ToString());
         sb.AppendLine("Mode=" + Mode);
         sb.AppendLine("DeviceId=" + DeviceId);
         sb.AppendLine("IconMuted=" + IconMuted);
@@ -250,6 +261,7 @@ internal sealed class Config
         sb.AppendLine("UnmuteSound=" + UnmuteSound);
         sb.AppendLine("MuteLock=" + (MuteLock ? "1" : "0"));
         sb.AppendLine("OSD_Enabled=" + (OsdEnabled ? "1" : "0"));
+        sb.AppendLine("OSD_WhileMuted=" + (OsdWhileMuted ? "1" : "0"));
         sb.AppendLine("OSD_Duration=" + OsdDuration.ToString());
         sb.AppendLine("DeafenHotkey=" + DeafenHotkey);
         sb.AppendLine("AckedMainHkConflict=" + AckedMainHkConflict);

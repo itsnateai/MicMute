@@ -30,6 +30,7 @@ internal sealed class AudioManager : IDisposable
     private const int VT_Activate = 3;
     private const int VT_OpenPropertyStore = 4;
     private const int VT_GetId = 5;
+    private const int VT_GetState = 6;
 
     // IMMDeviceCollection vtable
     private const int VT_Collection_GetCount = 3;
@@ -38,99 +39,239 @@ internal sealed class AudioManager : IDisposable
     // IPropertyStore vtable
     private const int VT_PropStore_GetValue = 5;
 
-    private nint _pAudioEndpointVolume;
-    private bool _disposed;
-
-    public bool HasEndpoint => _pAudioEndpointVolume != 0;
+    // Windows keeps separate default mics: one for general use, one for calls.
+    private const int ROLE_CONSOLE = 0;
+    private const int ROLE_COMMUNICATIONS = 2;
+    private const int DEVICE_STATE_ACTIVE = 1;
 
     /// <summary>
-    /// Initialize the audio endpoint for the given device ID (empty = system default).
-    /// Returns true if successful.
+    /// One mic we hold open. Targets are the mics the user asked for and are what
+    /// the icon reports. The others are mics we controlled earlier this session:
+    /// they keep following mute changes so a default-device switch can't leave one hot.
     /// </summary>
-    public bool Initialize(string deviceId)
+    private sealed class Endpoint
+    {
+        public string Id;
+        public string Name;
+        public nint Volume;
+        public bool IsTarget;
+        public bool LastMuted;
+    }
+
+    private List<Endpoint> _endpoints = new();
+
+    // Mics we stopped controlling while they were muted. Unmuted again on exit.
+    private readonly HashSet<string> _restoreOnExit = new();
+
+    private bool _connectFailureLogged;
+    private bool _disposed;
+
+    public bool HasEndpoint => _endpoints.Exists(e => e.IsTarget);
+
+    /// <summary>True when the chosen mic is missing and the Windows default is standing in.</summary>
+    public bool UsingFallback { get; private set; }
+
+    /// <summary>Names of the mics currently in charge, for notifications.</summary>
+    public string TargetNames =>
+        string.Join(" + ", _endpoints.Where(e => e.IsTarget).Select(e => e.Name));
+
+    /// <summary>
+    /// Which mics to control. A chosen mic wins while it is connected. Otherwise
+    /// both Windows defaults, so whichever one a call app uses is covered.
+    /// </summary>
+    internal static List<string> PickTargets(string chosenId, bool chosenActive,
+        string defaultId, string communicationsId)
+    {
+        if (!string.IsNullOrEmpty(chosenId) && chosenActive)
+            return new List<string> { chosenId };
+
+        var ids = new List<string>();
+        if (!string.IsNullOrEmpty(defaultId))
+            ids.Add(defaultId);
+        if (!string.IsNullOrEmpty(communicationsId) && communicationsId != defaultId)
+            ids.Add(communicationsId);
+        return ids;
+    }
+
+    /// <summary>
+    /// Point at the right mics for this device ID (empty = system default). Cheap
+    /// enough to call every second: open handles are reused when nothing changed.
+    /// </summary>
+    /// <param name="reopen">Replace every handle, for when Windows invalidated them.</param>
+    /// <param name="dropOthers">Stop controlling earlier mics (the user picked one explicitly).</param>
+    public MicLink Connect(string deviceId, bool reopen = false, bool dropOthers = false)
     {
         // Allow re-initialization even after Dispose (e.g. device hotplug)
         _disposed = false;
-        Release();
 
-        var clsid = CLSID_MMDeviceEnumerator;
-        var iid = IID_IMMDeviceEnumerator;
-        nint pEnum = 0;
-        int hr = CoCreateInstance(ref clsid, 0, 1 /*CLSCTX_INPROC_SERVER*/,
-            ref iid, out pEnum);
-        if (hr < 0 || pEnum == 0)
-        {
-            Log.Warn($"Initialize: CoCreateInstance failed, hr=0x{hr:X8}");
-            return false;
-        }
+        nint pEnum = CreateEnumerator(out int hr);
+        if (pEnum == 0)
+            return ConnectFailed($"CoCreateInstance failed, hr=0x{hr:X8}");
 
-        nint pDev = 0;
-        if (!string.IsNullOrEmpty(deviceId))
+        try
         {
-            // Try specific device
-            hr = ComCall_GetDevice(pEnum, deviceId, out pDev);
-            if (hr < 0 || pDev == 0)
+            bool chosenActive = !string.IsNullOrEmpty(deviceId) && deviceId != Config.AllMics && IsActive(pEnum, deviceId);
+            bool all = deviceId == Config.AllMics;
+            var ids = all
+                ? GetActiveIds(pEnum)
+                : PickTargets(deviceId, chosenActive,
+                    GetDefaultId(pEnum, ROLE_CONSOLE), GetDefaultId(pEnum, ROLE_COMMUNICATIONS));
+
+            var previous = _endpoints;
+            var oldTargets = previous.Where(e => e.IsTarget).Select(e => e.Id).ToHashSet();
+
+            var next = new List<Endpoint>();
+            foreach (string id in ids)
             {
-                // Fall back to default
-                hr = ComCall_GetDefaultEndpoint(pEnum, out pDev);
+                var ep = (reopen ? null : previous.Find(e => e.Id == id)) ?? Open(pEnum, id);
+                if (ep == null) continue;
+                ep.IsTarget = true;
+                next.Add(ep);
             }
+
+            if (next.Count == 0)
+                return ConnectFailed("no active microphone");
+
+            foreach (var old in previous)
+            {
+                if (next.Exists(e => e.Id == old.Id)) continue;
+                var ep = dropOthers ? null : reopen ? Open(pEnum, old.Id) : old;
+                if (ep == null)
+                {
+                    if (old.LastMuted) _restoreOnExit.Add(old.Id);
+                    continue;
+                }
+                ep.IsTarget = false;
+                next.Add(ep);
+            }
+
+            foreach (var old in previous)
+                if (!next.Contains(old)) Marshal.Release(old.Volume);
+            foreach (var ep in next)
+                _restoreOnExit.Remove(ep.Id);
+
+            _endpoints = next;
+            _connectFailureLogged = false;
+            UsingFallback = !string.IsNullOrEmpty(deviceId) && !all && !chosenActive;
+
+            return oldTargets.SetEquals(next.Where(e => e.IsTarget).Select(e => e.Id))
+                ? MicLink.Unchanged : MicLink.Changed;
         }
-        else
+        finally
         {
-            hr = ComCall_GetDefaultEndpoint(pEnum, out pDev);
+            Marshal.Release(pEnum);
         }
+    }
 
-        Marshal.Release(pEnum);
-
-        if (hr < 0 || pDev == 0)
+    private MicLink ConnectFailed(string reason)
+    {
+        // Once per outage: this is retried for as long as no mic is plugged in.
+        if (!_connectFailureLogged)
         {
-            Log.Warn($"Initialize: GetDevice/GetDefaultEndpoint failed, hr=0x{hr:X8}");
-            return false;
+            _connectFailureLogged = true;
+            Log.Warn("Connect: " + reason);
         }
-
-        hr = ComCall_Activate(pDev, out nint pAEV);
-        Marshal.Release(pDev);
-
-        // A1-F02 / A4-F02: if Activate fails but driver wrote pAEV non-zero, release defensively
-        if (hr < 0)
-        {
-            Log.Warn($"Initialize: Activate failed, hr=0x{hr:X8}");
-            if (pAEV != 0) Marshal.Release(pAEV);
-            return false;
-        }
-        if (pAEV == 0)
-        {
-            Log.Warn($"Initialize: Activate returned null interface, hr=0x{hr:X8}");
-            return false;
-        }
-
-        _pAudioEndpointVolume = pAEV;
-        return true;
+        Release();
+        return MicLink.None;
     }
 
     public void Release()
     {
-        if (_pAudioEndpointVolume != 0)
+        foreach (var ep in _endpoints)
         {
-            Marshal.Release(_pAudioEndpointVolume);
-            _pAudioEndpointVolume = 0;
+            if (ep.LastMuted) _restoreOnExit.Add(ep.Id);
+            Marshal.Release(ep.Volume);
         }
+        _endpoints.Clear();
+        UsingFallback = false;
     }
 
     /// <summary>
-    /// Get the current mute state. Returns null if the endpoint is invalid.
+    /// Get the current mute state, read live from Windows. True only if every
+    /// target mic is muted. Null if there is no mic or one can't be read.
     /// </summary>
     public bool? GetMute()
     {
-        if (_pAudioEndpointVolume == 0)
+        if (!HasEndpoint)
             return null;
 
+        bool all = true;
+        foreach (var ep in _endpoints)
+        {
+            if (!ep.IsTarget) continue;
+            bool? muted = Read(ep);
+            if (muted == null) return null;
+            all &= muted.Value;
+        }
+        return all;
+    }
+
+    /// <summary>
+    /// Set the mute state on every mic we control. Returns true only after
+    /// reading the state back and finding that it took effect.
+    /// </summary>
+    public bool SetMute(bool muted)
+    {
+        if (!HasEndpoint)
+            return false;
+
+        bool ok = true;
+        foreach (var ep in _endpoints.ToArray())
+        {
+            if (Write(ep, muted)) continue;
+
+            if (!ep.IsTarget && Read(ep) == null)
+            {
+                // An earlier mic that has since been unplugged. Nothing to control.
+                if (ep.LastMuted) _restoreOnExit.Add(ep.Id);
+                Marshal.Release(ep.Volume);
+                _endpoints.Remove(ep);
+                continue;
+            }
+
+            Log.Warn($"SetMute({muted}) did not take effect on '{ep.Name}'");
+            ok = false;
+        }
+        return ok;
+    }
+
+    /// <summary>
+    /// Unmute mics we muted and then stopped controlling, so quitting doesn't
+    /// leave the user with a mic that is mysteriously silent.
+    /// </summary>
+    public void RestoreReleasedMics()
+    {
+        foreach (var ep in _endpoints)
+            if (!ep.IsTarget && ep.LastMuted) Write(ep, false);
+
+        if (_restoreOnExit.Count == 0) return;
+        nint pEnum = CreateEnumerator(out _);
+        if (pEnum == 0) return;
         try
         {
-            int hr = ComCall_GetMute(_pAudioEndpointVolume, out int muted);
-            if (hr < 0)
+            foreach (string id in _restoreOnExit)
+            {
+                var ep = IsActive(pEnum, id) ? Open(pEnum, id) : null;
+                if (ep == null) continue;
+                Write(ep, false);
+                Marshal.Release(ep.Volume);
+            }
+            _restoreOnExit.Clear();
+        }
+        finally
+        {
+            Marshal.Release(pEnum);
+        }
+    }
+
+    private bool? Read(Endpoint ep)
+    {
+        try
+        {
+            if (ComCall_GetMute(ep.Volume, out int muted) < 0)
                 return null;
-            return muted != 0;
+            ep.LastMuted = muted != 0;
+            return ep.LastMuted;
         }
         catch (Exception ex)
         {
@@ -139,23 +280,92 @@ internal sealed class AudioManager : IDisposable
         }
     }
 
-    /// <summary>
-    /// Set the mute state. Returns true on success.
-    /// </summary>
-    public bool SetMute(bool muted)
+    private bool Write(Endpoint ep, bool muted)
     {
-        if (_pAudioEndpointVolume == 0)
-            return false;
-
         try
         {
-            int hr = ComCall_SetMute(_pAudioEndpointVolume, muted ? 1 : 0);
-            return hr >= 0;
+            return ComCall_SetMute(ep.Volume, muted ? 1 : 0) >= 0 && Read(ep) == muted;
         }
         catch (Exception ex)
         {
             Log.Warn("SetMute threw: " + ex.Message);
             return false;
+        }
+    }
+
+    private static nint CreateEnumerator(out int hr)
+    {
+        var clsid = CLSID_MMDeviceEnumerator;
+        var iid = IID_IMMDeviceEnumerator;
+        hr = CoCreateInstance(ref clsid, 0, 1 /*CLSCTX_INPROC_SERVER*/, ref iid, out nint pEnum);
+        return hr < 0 ? 0 : pEnum;
+    }
+
+    private static string GetDefaultId(nint pEnum, int role)
+    {
+        int hr = ComCall_GetDefaultEndpoint(pEnum, role, out nint pDev);
+        if (hr < 0 || pDev == 0) return "";
+        try { return GetDeviceId(pDev); }
+        finally { Marshal.Release(pDev); }
+    }
+
+    private static List<string> GetActiveIds(nint pEnum)
+    {
+        var ids = new List<string>();
+        int hr = ComCall_EnumEndpoints(pEnum, out nint pCollection);
+        if (pCollection == 0) return ids;
+        try
+        {
+            if (hr < 0 || ComCall_GetCount(pCollection, out int count) < 0) return ids;
+            for (int i = 0; i < count; i++)
+            {
+                if (ComCall_Item(pCollection, i, out nint pDev) < 0 || pDev == 0) continue;
+                try
+                {
+                    string id = GetDeviceId(pDev);
+                    if (id != "") ids.Add(id);
+                }
+                finally { Marshal.Release(pDev); }
+            }
+        }
+        finally { Marshal.Release(pCollection); }
+        return ids;
+    }
+
+    // GetDevice also succeeds for unplugged mics, so the state has to be checked.
+    private static bool IsActive(nint pEnum, string id)
+    {
+        int hr = ComCall_GetDevice(pEnum, id, out nint pDev);
+        if (hr < 0 || pDev == 0) return false;
+        try { return ComCall_GetState(pDev, out int state) >= 0 && state == DEVICE_STATE_ACTIVE; }
+        finally { Marshal.Release(pDev); }
+    }
+
+    private Endpoint Open(nint pEnum, string id)
+    {
+        int hr = ComCall_GetDevice(pEnum, id, out nint pDev);
+        if (hr < 0 || pDev == 0) return null;
+        try
+        {
+            hr = ComCall_Activate(pDev, out nint pAEV);
+            // A1-F02 / A4-F02: if Activate fails but driver wrote pAEV non-zero, release defensively
+            if (hr < 0 || pAEV == 0)
+            {
+                if (pAEV != 0) Marshal.Release(pAEV);
+                return null;
+            }
+            string name = GetDeviceFriendlyName(pDev);
+            var ep = new Endpoint { Id = id, Name = string.IsNullOrEmpty(name) ? "microphone" : name, Volume = pAEV };
+            if (Read(ep) == null)
+            {
+                Marshal.Release(pAEV); // no usable mute control on this one
+                return null;
+            }
+            return ep;
+        }
+        finally
+        {
+            Marshal.Release(pDev);
         }
     }
 
@@ -248,18 +458,20 @@ internal sealed class AudioManager : IDisposable
     /// <summary>
     /// Set speaker (render) mute state for deafen mode.
     /// </summary>
-    public static void SetSpeakerMute(bool muted)
+    /// <returns>True if Windows accepted the change.</returns>
+    public static bool SetSpeakerMute(bool muted)
     {
         nint pAEV = GetDefaultRenderEndpointVolume();
         if (pAEV == 0)
-            return;
+            return false;
         try
         {
-            ComCall_SetMuteStatic(pAEV, muted ? 1 : 0);
+            return ComCall_SetMuteStatic(pAEV, muted ? 1 : 0) >= 0;
         }
         catch (Exception ex)
         {
             Log.Warn("SetSpeakerMute threw: " + ex.Message);
+            return false;
         }
         finally
         {
@@ -391,13 +603,13 @@ internal sealed class AudioManager : IDisposable
 
     // COM call helpers using manual vtable dispatch
 
-    private static int ComCall_GetDefaultEndpoint(nint pEnum, out nint pDev)
+    private static int ComCall_GetDefaultEndpoint(nint pEnum, int role, out nint pDev)
     {
-        // IMMDeviceEnumerator::GetDefaultAudioEndpoint(eCapture=1, eConsole=0)
+        // IMMDeviceEnumerator::GetDefaultAudioEndpoint(eCapture=1, role)
         nint vtable = Marshal.ReadIntPtr(pEnum);
         nint fnPtr = Marshal.ReadIntPtr(vtable, VT_GetDefaultAudioEndpoint * nint.Size);
         var fn = Marshal.GetDelegateForFunctionPointer<GetDefaultEndpointDelegate>(fnPtr);
-        return fn(pEnum, 1, 0, out pDev);
+        return fn(pEnum, 1, role, out pDev);
     }
 
     private static int ComCall_GetDefaultRenderEndpoint(nint pEnum, out nint pDev)
@@ -415,6 +627,15 @@ internal sealed class AudioManager : IDisposable
         nint fnPtr = Marshal.ReadIntPtr(vtable, VT_GetDevice * nint.Size);
         var fn = Marshal.GetDelegateForFunctionPointer<GetDeviceDelegate>(fnPtr);
         return fn(pEnum, deviceId, out pDev);
+    }
+
+    private static int ComCall_GetState(nint pDev, out int state)
+    {
+        // IMMDevice::GetState
+        nint vtable = Marshal.ReadIntPtr(pDev);
+        nint fnPtr = Marshal.ReadIntPtr(vtable, VT_GetState * nint.Size);
+        var fn = Marshal.GetDelegateForFunctionPointer<GetStateDelegate>(fnPtr);
+        return fn(pDev, out state);
     }
 
     private static int ComCall_EnumEndpoints(nint pEnum, out nint pCollection)
@@ -508,6 +729,9 @@ internal sealed class AudioManager : IDisposable
     private delegate int SetMuteDelegate(nint pThis, int bMute, nint pguidEventContext);
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int GetStateDelegate(nint pThis, out int pdwState);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int GetIdDelegate(nint pThis, out nint ppwstrId);
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
@@ -533,3 +757,11 @@ internal sealed class AudioManager : IDisposable
 }
 
 internal sealed record AudioDevice(string Name, string Id);
+
+/// <summary>Result of <see cref="AudioManager.Connect"/>.</summary>
+internal enum MicLink
+{
+    None,
+    Unchanged,
+    Changed,
+}
