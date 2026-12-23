@@ -4,7 +4,7 @@
 
 All notable changes to MicMute are documented here.
 
-## [2.4.1] - Unreleased
+## [2.4.1] - 2026-12-23
 
 A safety release: MicMute should never let you think you are muted when you aren't.
 
