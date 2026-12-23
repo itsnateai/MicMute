@@ -1,0 +1,66 @@
+namespace MicMute.Tests;
+
+[TestClass]
+public static class TestRun
+{
+    [AssemblyInitialize]
+    public static void KeepOutOfTheRealLog(TestContext _) =>
+        Log.RedirectTo(Path.Combine(AppContext.BaseDirectory, "test.log"));
+}
+
+internal sealed class FakeMic(string id)
+{
+    public readonly string Id = id;
+    public bool Muted, Plugged = true;
+    public bool RefusesOpen, IgnoresMute, FailsRead, FailsReadAfterWrite;
+    public int OpenHandles;
+}
+
+internal sealed class FakeWindows(params FakeMic[] mics) : IMicSystem, IMicSession
+{
+    public string Default = mics.Length > 0 ? mics[0].Id : "";
+    public string Calls = mics.Length > 0 ? mics[0].Id : "";
+    public bool Down, SpeakersMuted;
+
+    private FakeMic Find(string id) => mics.FirstOrDefault(m => m.Id == id);
+    public IMicSession Open() => Down ? null! : this;
+    public string GetDefaultId(int role) => role == 0 ? Default : Calls;
+    public List<string> GetActiveIds() => mics.Where(m => m.Plugged).Select(m => m.Id).ToList();
+    public bool IsActive(string id) => Find(id)?.Plugged == true;
+    public string GetName(string id) => "Mic " + id;
+    public IMicHandle OpenMic(string id)
+    {
+        var mic = Find(id);
+        return mic is null || mic.RefusesOpen || !mic.Plugged ? null! : new Handle(mic);
+    }
+    public void Dispose() { }
+    public bool GetSpeakerMute() => SpeakersMuted;
+    public bool SetSpeakerMute(bool muted) { SpeakersMuted = muted; return true; }
+
+    private sealed class Handle : IMicHandle
+    {
+        private readonly FakeMic _mic;
+        private bool _disposed;
+        public Handle(FakeMic mic) { _mic = mic; mic.OpenHandles++; }
+        public string Name => "Mic " + _mic.Id;
+        public bool? GetMute()
+        {
+            Assert.IsFalse(_disposed, "read after release");
+            return _mic.FailsRead || !_mic.Plugged ? null : _mic.Muted;
+        }
+        public bool SetMute(bool muted)
+        {
+            Assert.IsFalse(_disposed, "write after release");
+            if (!_mic.Plugged) return false;
+            if (!_mic.IgnoresMute) _mic.Muted = muted;
+            if (_mic.FailsReadAfterWrite) _mic.FailsRead = true;
+            return true;
+        }
+        public void Dispose()
+        {
+            Assert.IsFalse(_disposed, "released twice");
+            _disposed = true;
+            _mic.OpenHandles--;
+        }
+    }
+}

@@ -9,7 +9,10 @@ internal static class Log
 {
     private const long MaxBytes = 1024 * 1024;
     private static readonly object _gate = new();
-    private static readonly string _logPath = GetLogPath();
+    private static string _logPath = GetLogPath();
+
+    /// <summary>Keeps test runs out of the user's real log.</summary>
+    internal static void RedirectTo(string path) => _logPath = path;
 
     // A3-F02: track primary-log failure so we can funnel to emergency log once broken.
     private static bool _logBroken;

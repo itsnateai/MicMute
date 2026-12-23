@@ -83,7 +83,7 @@ Releases publish a `SHA256SUMS` file alongside the exe. The in-app **Update** bu
 
 **Sticky PTT**: In Push-to-Talk mode, left-click the tray icon to unmute and pause the hotkey. A persistent indicator stays on screen until you left-click again to re-mute. Useful for holding the mic open during a long conversation without holding a key.
 
-**Deafen**: Assign a separate hotkey in Settings. Mutes both mic and speakers. Press again to restore both.
+**Deafen**: Assign a separate hotkey in Settings. Mutes both mic and speakers. Press again to put both back as they were.
 
 ### Tray Menu
 
@@ -118,7 +118,7 @@ DeafenHotkey=
 |-----|---------|-------------|
 | `Hotkey` | `#^+a` | Main mute hotkey (`#`=Win, `^`=Ctrl, `!`=Alt, `+`=Shift) |
 | `SoundFeedback` | `0` | Play tone on mute/unmute |
-| `SoundVolume` | `50` | Feedback volume in percent (5-100) |
+| `SoundVolume` | `50` | Feedback volume in percent (5-100). Compressed .wav files, and files over 20 MB, play at their own volume |
 | `Mode` | `toggle` | `toggle` or `push-to-talk` |
 | `OSD_Enabled` | `0` | Show on-screen mute indicator |
 | `OSD_WhileMuted` | `0` | Keep the indicator up while the mic is muted |

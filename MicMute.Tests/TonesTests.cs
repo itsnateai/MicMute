@@ -47,6 +47,15 @@ public class TonesTests
     }
 
     [TestMethod]
+    public void Scales32BitSounds()
+    {
+        byte[] f = Tones.ScaleWav(Wav(32, 3, BitConverter.GetBytes(-0.8f)), 50)!;
+        Assert.AreEqual(-0.2f, BitConverter.ToSingle(f, 44), 0.0001f);
+        byte[] i = Tones.ScaleWav(Wav(32, 1, BitConverter.GetBytes(int.MinValue)), 50)!;
+        Assert.AreEqual(int.MinValue / 4, BitConverter.ToInt32(i, 44));
+    }
+
+    [TestMethod]
     public void OverstatedSizesAreCutToTheRealLength()
     {
         byte[] wav = Wav(16, 1, new byte[8]);
@@ -60,7 +69,8 @@ public class TonesTests
     [TestMethod]
     public void RefusesWhatItCannotScale()
     {
-        Assert.IsNull(Tones.ScaleWav(Wav(32, 3, new byte[8]), 50), "float");
+        Assert.IsNull(Tones.ScaleWav(Wav(4, 2, new byte[8]), 50), "compressed");
+        Assert.IsNull(Tones.ScaleWav(Wav(64, 3, new byte[8]), 50), "64-bit float");
         Assert.IsNull(Tones.ScaleWav(Array.Empty<byte>(), 50));
         Assert.IsNull(Tones.ScaleWav(new byte[64], 50));
         Assert.IsNull(Tones.ScaleWav(Wav(16, 1, new byte[4])[..40], 50), "truncated");

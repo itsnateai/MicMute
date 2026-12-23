@@ -1,0 +1,228 @@
+namespace MicMute.Tests;
+
+[TestClass]
+public class AudioManagerTests
+{
+    private readonly FakeMic _a = new("A"), _b = new("B");
+    private FakeWindows _windows = null!;
+    private AudioManager _audio = null!;
+
+    [TestInitialize]
+    public void Setup()
+    {
+        _windows = new FakeWindows(_a, _b);
+        _audio = new AudioManager(_windows);
+    }
+
+    [TestCleanup]
+    public void EveryHandleIsReleased()
+    {
+        _audio.Dispose();
+        Assert.AreEqual(0, _a.OpenHandles + _b.OpenHandles, "leaked handles");
+    }
+
+    [TestMethod]
+    public void AMicThatWontOpenIsNamedEvenWhenItIsTheOnlyOne()
+    {
+        _a.RefusesOpen = true;
+        Assert.AreEqual(MicLink.None, _audio.Connect(""));
+        Assert.AreEqual("Mic A", _audio.UncontrolledNames);
+        _audio.Release(); // what the app does when the mic is gone
+        Assert.AreEqual("Mic A", _audio.UncontrolledNames);
+
+        _a.RefusesOpen = false;
+        Assert.AreEqual(MicLink.Changed, _audio.Connect(""));
+        Assert.AreEqual("", _audio.UncontrolledNames);
+    }
+
+    [TestMethod]
+    public void ACallsMicThatWontOpenIsNamedWhileTheOtherIsMuted()
+    {
+        _windows.Calls = "B";
+        _b.RefusesOpen = true;
+        _audio.Connect("");
+        Assert.IsTrue(_audio.SetMute(true));
+        Assert.AreEqual("Mic B", _audio.UncontrolledNames);
+    }
+
+    [TestMethod]
+    public void NoAudioServiceIsNotReportedAsALiveMic()
+    {
+        _windows.Down = true;
+        Assert.AreEqual(MicLink.None, _audio.Connect(""));
+        Assert.AreEqual("", _audio.UncontrolledNames);
+    }
+
+    [TestMethod]
+    public void AFailedMuteStaysPendingUntilItWorks()
+    {
+        _audio.Connect("");
+        _a.IgnoresMute = true;
+        Assert.IsFalse(_audio.SetMute(true));
+        Assert.IsTrue(_audio.MutePending);
+        Assert.AreEqual(false, _audio.GetMute());
+
+        _audio.Connect(""); // the once-a-second check must not forget it
+        _audio.Connect("", reopen: true);
+        Assert.IsTrue(_audio.MutePending);
+
+        _a.IgnoresMute = false;
+        Assert.IsTrue(_audio.SetMute(true));
+        Assert.IsFalse(_audio.MutePending);
+        Assert.IsTrue(_a.Muted);
+    }
+
+    [TestMethod]
+    public void AskingToUnmuteCancelsAPendingMute()
+    {
+        _audio.Connect("");
+        _a.IgnoresMute = true;
+        _audio.SetMute(true);
+        _audio.SetMute(false);
+        Assert.IsFalse(_audio.MutePending);
+    }
+
+    [TestMethod]
+    public void ANewMicThatWontMuteStaysPendingAfterASwitch()
+    {
+        _audio.Connect("");
+        _audio.SetMute(true);
+        _b.IgnoresMute = true;
+        _windows.Default = _windows.Calls = "B";
+        Assert.AreEqual(MicLink.Changed, _audio.Connect(""));
+        Assert.IsFalse(_audio.SetMute(true));
+        Assert.IsTrue(_audio.MutePending);
+        Assert.IsTrue(_a.Muted, "the earlier mic stays muted");
+    }
+
+    [TestMethod]
+    public void MuteLockAlsoCoversEarlierMics()
+    {
+        _audio.Connect("");
+        _windows.Default = _windows.Calls = "B";
+        _audio.Connect("");
+        _audio.SetMute(true);
+
+        _a.Muted = false; // another app
+        Assert.AreEqual(true, _audio.GetMute(), "the icon only follows B");
+        Assert.IsTrue(_audio.RemuteEarlierMics());
+        Assert.IsTrue(_a.Muted);
+
+        _a.Muted = false;
+        _a.IgnoresMute = true;
+        Assert.IsFalse(_audio.RemuteEarlierMics());
+        _a.Plugged = false; // gone, so it can't be live
+        Assert.IsTrue(_audio.RemuteEarlierMics());
+    }
+
+    [TestMethod]
+    public void ExitUnmutesOnlyWhatWeMuted()
+    {
+        _b.Muted = true; // muted on purpose, before MicMute
+        _audio.Connect(Config.AllMics);
+        _audio.SetMute(true);
+        _audio.RestoreMutedMics();
+        Assert.IsFalse(_a.Muted);
+        Assert.IsTrue(_b.Muted);
+    }
+
+    [TestMethod]
+    public void ExitUnmutesOursEvenIfAnotherMicWentLive()
+    {
+        _audio.Connect(Config.AllMics);
+        _audio.SetMute(true);
+        _b.Muted = false;
+        Assert.AreEqual(false, _audio.GetMute());
+        _audio.RestoreMutedMics();
+        Assert.IsFalse(_a.Muted);
+    }
+
+    [TestMethod]
+    public void AMuteMadeByAnotherAppIsNotOurs()
+    {
+        _audio.Connect("");
+        _audio.SetMute(true);
+        _a.Muted = false;
+        _audio.GetMute();  // we see it go live
+        _a.Muted = true;   // and someone else mutes it
+        _audio.GetMute();
+        _audio.RestoreMutedMics();
+        Assert.IsTrue(_a.Muted);
+    }
+
+    [TestMethod]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    public void MutedAtLaunchIsUndoneOnExitOnlyIfAdopted(bool adopt, bool mutedAfterExit)
+    {
+        _a.Muted = true;
+        _audio.AdoptMuted = adopt;
+        _audio.Connect("");
+        _audio.RestoreMutedMics();
+        Assert.AreEqual(mutedAfterExit, _a.Muted);
+    }
+
+    [TestMethod]
+    public void AdoptingOnlyAppliesAtLaunch()
+    {
+        _b.Muted = true;
+        _audio.AdoptMuted = true;
+        _audio.Connect("");
+        _windows.Default = _windows.Calls = "B";
+        _audio.Connect("");
+        _audio.RestoreMutedMics();
+        Assert.IsTrue(_b.Muted);
+    }
+
+    [TestMethod]
+    public void AMuteThatWorkedButCouldNotBeCheckedIsStillUndoneOnExit()
+    {
+        _audio.Connect("");
+        _a.FailsReadAfterWrite = true;
+        Assert.IsFalse(_audio.SetMute(true));
+        Assert.IsTrue(_a.Muted);
+
+        _a.FailsRead = _a.FailsReadAfterWrite = false;
+        _audio.Connect("B", dropOthers: true);
+        _audio.RestoreMutedMics();
+        Assert.IsFalse(_a.Muted);
+    }
+
+    [TestMethod]
+    public void AMicUnpluggedWhileMutedIsUnmutedOnExitIfItIsBack()
+    {
+        _audio.Connect("");
+        _audio.SetMute(true);
+        _audio.Release();
+        _audio.RestoreMutedMics();
+        Assert.IsFalse(_a.Muted);
+    }
+
+    [TestMethod]
+    [DataRow("push-to-talk", "no", false, true)]
+    [DataRow("push-to-talk", "unmuted", false, true)]
+    [DataRow("push-to-talk", "last", false, true)]
+    [DataRow("toggle", "yes", false, true)]
+    [DataRow("toggle", "unmuted", true, false)]
+    [DataRow("toggle", "last", true, true)]
+    [DataRow("toggle", "last", false, false)]
+    [DataRow("toggle", "no", true, null)]
+    public void StartupPreference(string mode, string startMuted, bool last, bool? expected) =>
+        Assert.AreEqual(expected, TrayApp.StartupMute(mode, startMuted, last));
+
+    // The real Windows calls, without changing any mic's state.
+    [TestMethod]
+    public void RealWindowsAudioCanBeRead()
+    {
+        using var real = new AudioManager();
+        if (real.Connect("") == MicLink.None)
+            Assert.Inconclusive("no microphone on this machine");
+        bool? before = real.GetMute();
+        Assert.IsNotNull(before);
+        Assert.AreNotEqual("", real.TargetNames);
+        if (before == true) Assert.IsTrue(real.SetMute(true));
+        Assert.AreEqual(MicLink.Unchanged, real.Connect(""));
+        Assert.AreEqual(MicLink.Unchanged, real.Connect("", reopen: true));
+        Assert.AreEqual(before, real.GetMute());
+    }
+}

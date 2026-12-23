@@ -93,7 +93,7 @@ jobs:
       # Post-publish verification — softprops/action-gh-release reports
       # "Uploaded ..." on push but only guarantees the upload-API call
       # returned 2xx. The step below fetches the release back and asserts
-      # both expected assets are present, state=uploaded, and the release
+      # every expected asset is present, state=uploaded, and the release
       # is not a draft. SCOPE: catches CI-window failure modes (action bug,
       # eventual-consistency hiccup, concurrent re-run race, edits during
       # the ~25s retry window). It does NOT catch a human clobbering assets
@@ -101,13 +101,14 @@ jobs:
       # — that's out of scope here. RETRY_MAX × RETRY_SLEEP is the total
       # wait budget for GH's asset-list eventual consistency (default 5×5s
       # = 25s); bump if a repo regularly exceeds that propagation.
-      - name: Verify both assets persisted on the release
+      - name: Verify all assets persisted on the release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
           PRIMARY_ASSET: MicMute.exe
+          SMALL_ASSET: MicMute-small.exe
           RETRY_MAX: '5'
           RETRY_SLEEP: '5'
         run: |
@@ -115,6 +116,7 @@ jobs:
           attempt=0
           JSON=''
           PRI_STATE=''
+          SMALL_STATE=''
           SUM_STATE=''
           IS_DRAFT=''
           while [ "$attempt" -lt "$RETRY_MAX" ]; do
@@ -127,18 +129,19 @@ jobs:
               echo "Attempt ${attempt}/${RETRY_MAX}: gh api non-zero — keeping response body for diagnostics. Head: ${JSON:0:200}"
             fi
             PRI_STATE=$(printf '%s' "$JSON" | jq -r --arg n "$PRIMARY_ASSET" '.assets[]? | select(.name==$n) | .state' 2>/dev/null || true)
+            SMALL_STATE=$(printf '%s' "$JSON" | jq -r --arg n "$SMALL_ASSET" '.assets[]? | select(.name==$n) | .state' 2>/dev/null || true)
             SUM_STATE=$(printf '%s' "$JSON" | jq -r '.assets[]? | select(.name=="SHA256SUMS") | .state' 2>/dev/null || true)
             IS_DRAFT=$(printf '%s' "$JSON" | jq -r '.draft // empty' 2>/dev/null || true)
-            if [ "$PRI_STATE" = "uploaded" ] && [ "$SUM_STATE" = "uploaded" ] && [ "$IS_DRAFT" != "true" ]; then
-              echo "::notice::Release ${TAG} verified: ${PRIMARY_ASSET} + SHA256SUMS both present, not draft"
+            if [ "$PRI_STATE" = "uploaded" ] && [ "$SMALL_STATE" = "uploaded" ] && [ "$SUM_STATE" = "uploaded" ] && [ "$IS_DRAFT" != "true" ]; then
+              echo "::notice::Release ${TAG} verified: ${PRIMARY_ASSET} + ${SMALL_ASSET} + SHA256SUMS all present, not draft"
               exit 0
             fi
-            echo "Attempt ${attempt}/${RETRY_MAX}: primary=${PRI_STATE:-MISSING} sum=${SUM_STATE:-MISSING} draft=${IS_DRAFT:-?}"
+            echo "Attempt ${attempt}/${RETRY_MAX}: primary=${PRI_STATE:-MISSING} small=${SMALL_STATE:-MISSING} sum=${SUM_STATE:-MISSING} draft=${IS_DRAFT:-?}"
             if [ "$attempt" -lt "$RETRY_MAX" ]; then
               sleep "$RETRY_SLEEP"
             fi
           done
-          echo "::error::Release ${TAG} not verified after ${RETRY_MAX} attempts. primary=${PRI_STATE:-MISSING} sum=${SUM_STATE:-MISSING} draft=${IS_DRAFT:-?}"
+          echo "::error::Release ${TAG} not verified after ${RETRY_MAX} attempts. primary=${PRI_STATE:-MISSING} small=${SMALL_STATE:-MISSING} sum=${SUM_STATE:-MISSING} draft=${IS_DRAFT:-?}"
           echo "--- Last API response or error body (first 2000 chars) ---"
           printf '%s\n' "${JSON:0:2000}"
           exit 1

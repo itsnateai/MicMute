@@ -47,7 +47,7 @@ Deafen mutes both your microphone AND your speakers at the same time. Useful for
 
 ——— SETTINGS —————————————————————
 
-Sound feedback: Plays a short tone when you mute or unmute. Volume sets how loud it is, including your own .wav files.
+Sound feedback: Plays a short tone when you mute or unmute. Volume sets how loud it is, including your own .wav files (compressed files, and files over 20 MB, play at their own volume).
 
 On-screen display (OSD): Shows a small dark floating bubble above the taskbar when you toggle mute. The Duration setting controls how long it stays visible (minimum 500 ms).
 

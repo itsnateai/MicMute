@@ -1,0 +1,301 @@
+using System.Reflection;
+using System.Runtime.InteropServices;
+
+namespace MicMute.Tests;
+
+/// <summary>
+/// Runs the real tray app with fake mics and speakers, on a hidden desktop so no
+/// icon or bubble shows up on the screen of whoever runs the tests.
+/// </summary>
+[TestClass]
+[DoNotParallelize]
+public class TrayAppTests
+{
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern nint CreateDesktop(string name, nint device, nint devmode, int flags, uint access, nint security);
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetThreadDesktop(nint desktop);
+
+    private static readonly nint HiddenDesktop = CreateDesktop("MicMuteTests", 0, 0, 0, 0x10000000 /*GENERIC_ALL*/, 0);
+
+    private readonly FakeMic _a = new("A"), _b = new("B");
+
+    private sealed class App(TrayApp app, FakeWindows windows)
+    {
+        public readonly FakeWindows Windows = windows;
+        private const BindingFlags Any = BindingFlags.NonPublic | BindingFlags.Instance;
+        private void Call(string method, params object?[] args) =>
+            typeof(TrayApp).GetMethod(method, Any)!.Invoke(app, args);
+        private object? Get(string field) => typeof(TrayApp).GetField(field, Any)!.GetValue(app);
+
+        public void Press() => Call("ToggleMute");
+        public void Deafen() => Call("ToggleDeafen");
+        public void Tick(int times = 1) { for (int i = 0; i < times; i++) Call("OnSyncTick", null, EventArgs.Empty); }
+        public void LeftClick() => Call("HandleUserToggleClick");
+        public void Reinit() => Call("ReinitMic");
+        public void Pick(string id) => Call("SelectDevice", id);
+        public void Exit() => Call("ExitApplication");
+        public bool IconMuted => (bool)Get("_muted")!;
+        public string Tooltip => ((NotifyIcon)Get("_trayIcon")!).Text;
+        public string Bubble => (string?)typeof(OsdForm).GetField("_customText", Any)!.GetValue(Get("_osdForm")) ?? "";
+        public string Pinned => (string?)typeof(OsdForm).GetField("_pinnedText", Any)!.GetValue(Get("_osdForm")) ?? "";
+        public bool HotkeyPolling => Get("_pttUniversalTimer") is System.Windows.Forms.Timer { Enabled: true };
+    }
+
+    private void Run(string ini, Action<App> test)
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"micmute-test-{Guid.NewGuid():N}.ini");
+        // A hotkey nobody uses. Hotkeys are shared by the whole machine, so runs take turns.
+        using var turn = new Mutex(false, "MicMuteTests");
+        try { turn.WaitOne(60_000); } catch (AbandonedMutexException) { }
+        File.WriteAllText(path, "[General]\r\nHotkey=^!+F24\r\n" + ini.Replace(";", "\r\n") + "\r\n");
+        Exception? error = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                Assert.IsTrue(HiddenDesktop != 0 && SetThreadDesktop(HiddenDesktop), "no hidden desktop");
+                var windows = new FakeWindows(_a, _b);
+                using var app = new TrayApp(new Config(path), new AudioManager(windows));
+                _ = app.Handle; // registers the hotkey
+                test(new App(app, windows));
+            }
+            catch (Exception ex) { error = (ex as TargetInvocationException)?.InnerException ?? ex; }
+        });
+        thread.SetApartmentState(ApartmentState.MTA); // STA creates a window first, which pins the desktop
+        thread.Start();
+        bool finished = thread.Join(20_000);
+        turn.ReleaseMutex();
+        File.Delete(path);
+        Assert.IsTrue(finished, "timed out");
+        if (error != null) throw new AssertFailedException(error.ToString());
+        Assert.AreEqual(0, _a.OpenHandles + _b.OpenHandles, "leaked handles");
+    }
+
+    [TestMethod]
+    public void UndeafenPutsTheMicBackAsItWas() => Run("Mode=toggle", app =>
+    {
+        app.Deafen();
+        Assert.IsTrue(_a.Muted && app.Windows.SpeakersMuted);
+        app.Deafen();
+        Assert.IsFalse(_a.Muted || app.Windows.SpeakersMuted, "was live before");
+
+        app.Press();
+        Assert.IsTrue(_a.Muted);
+        app.Deafen();
+        app.Deafen();
+        Assert.IsTrue(_a.Muted, "was muted before, so it must not go live");
+        Assert.IsFalse(app.Windows.SpeakersMuted);
+        StringAssert.Contains(app.Bubble, "still muted");
+    });
+
+    [TestMethod]
+    public void UndeafenInPushToTalkLeavesTheMicOff() => Run("Mode=push-to-talk", app =>
+    {
+        Assert.IsTrue(_a.Muted, "starts muted");
+        app.Deafen();
+        app.Deafen();
+        Assert.IsTrue(_a.Muted);
+        Assert.IsTrue(app.IconMuted);
+    });
+
+    [TestMethod]
+    public void UndeafenKeepsStickyPushToTalkOpen() => Run("Mode=push-to-talk", app =>
+    {
+        app.LeftClick();
+        Assert.IsFalse(_a.Muted);
+        StringAssert.Contains(app.Pinned, "listening");
+        app.Deafen();
+        Assert.IsTrue(_a.Muted);
+        Assert.AreEqual("", app.Pinned, "must not say it is listening");
+        app.Deafen();
+        Assert.IsFalse(_a.Muted);
+        StringAssert.Contains(app.Pinned, "listening");
+    });
+
+    [TestMethod]
+    public void DeafenSaysSoWhenAMicCannotBeMuted() => Run("DeviceId=*;OSD_WhileMuted=1", app =>
+    {
+        _b.RefusesOpen = true;
+        app.Reinit();
+        app.Deafen();
+        Assert.IsTrue(_a.Muted && app.Windows.SpeakersMuted);
+        StringAssert.Contains(app.Bubble, "can't mute Mic B");
+        StringAssert.Contains(app.Pinned, "except Mic B");
+        StringAssert.Contains(app.Tooltip, "may be live");
+    });
+
+    [TestMethod]
+    public void AnAbortedDeafenChangesNothingLater() => Run("", app =>
+    {
+        _a.IgnoresMute = true;
+        app.Deafen();
+        StringAssert.Contains(app.Bubble, "aborted");
+        _a.IgnoresMute = false;
+        app.Tick(3);
+        Assert.IsFalse(_a.Muted || app.Windows.SpeakersMuted);
+    });
+
+    [TestMethod]
+    public void AFailedMuteIsRetriedAndTheIconNeverLies() => Run("", app =>
+    {
+        _a.IgnoresMute = true;
+        app.Press();
+        Assert.IsFalse(app.IconMuted);
+        StringAssert.Contains(app.Bubble, "may be live");
+        app.Tick(3);
+        Assert.IsFalse(app.IconMuted);
+        _a.IgnoresMute = false;
+        app.Tick();
+        Assert.IsTrue(_a.Muted && app.IconMuted);
+    });
+
+    [TestMethod]
+    public void PressingAgainWhileAMuteIsFailingStillMeansMute() => Run("", app =>
+    {
+        _a.IgnoresMute = true;
+        app.Press();
+        _a.IgnoresMute = false;
+        app.Press(); // the retry succeeds first; this must not flip it back to live
+        Assert.IsTrue(_a.Muted && app.IconMuted);
+        app.Press();
+        Assert.IsFalse(_a.Muted || app.IconMuted);
+    });
+
+    [TestMethod]
+    [DataRow("Mode=toggle")]
+    [DataRow("Mode=toggle;MuteLock=1")]
+    [DataRow("Mode=push-to-talk")]
+    public void ANewMicThatWontMuteAtFirstIsMutedWhenItCan(string ini) => Run(ini, app =>
+    {
+        if (!_a.Muted) app.Press();
+        _b.IgnoresMute = true;
+        app.Windows.Default = app.Windows.Calls = "B";
+        app.Tick();
+        Assert.IsFalse(app.IconMuted);
+        StringAssert.Contains(app.Bubble, "Couldn't mute Mic B");
+        app.Reinit();
+        StringAssert.Contains(app.Bubble, "Couldn't mute Mic B", "not covered by a success message");
+        app.Pick("");
+        StringAssert.Contains(app.Bubble, "Couldn't mute Mic B");
+        app.Tick(5);
+        _b.IgnoresMute = false;
+        app.Tick();
+        Assert.IsTrue(_b.Muted && app.IconMuted);
+    });
+
+    [TestMethod]
+    public void MuteLockMutesAnEarlierMicAgain() => Run("MuteLock=1", app =>
+    {
+        app.Press();
+        app.Windows.Default = app.Windows.Calls = "B";
+        app.Tick();
+        Assert.IsTrue(_b.Muted);
+        _a.Muted = false; // another app
+        app.Tick();
+        Assert.IsTrue(_a.Muted);
+    });
+
+    [TestMethod]
+    public void MuteLockShowsLiveWhenItCannotHoldTheMute() => Run("MuteLock=1", app =>
+    {
+        app.Press();
+        _a.Muted = false;
+        _a.IgnoresMute = true;
+        app.Tick(4);
+        Assert.IsFalse(app.IconMuted);
+        StringAssert.Contains(app.Bubble, "may be live");
+        _a.IgnoresMute = false;
+        app.Tick();
+        Assert.IsTrue(_a.Muted && app.IconMuted);
+    });
+
+    [TestMethod]
+    public void AMicThatWontOpenIsNotCalledMissing() => Run("", app =>
+    {
+        _a.RefusesOpen = true;
+        app.Reinit();
+        StringAssert.Contains(app.Bubble, "can't mute Mic A");
+        app.Press();
+        StringAssert.Contains(app.Bubble, "can't mute Mic A");
+    });
+
+    [TestMethod]
+    public void StartingWithAMicThatWontOpenWarns()
+    {
+        _a.RefusesOpen = true;
+        Run("", app => StringAssert.Contains(app.Bubble, "can't mute Mic A"));
+    }
+
+    [TestMethod]
+    public void StartingMutedWarnsAndRetriesIfItFails()
+    {
+        _a.IgnoresMute = true;
+        Run("StartMuted=yes", app =>
+        {
+            Assert.IsFalse(app.IconMuted);
+            StringAssert.Contains(app.Bubble, "Couldn't mute");
+            _a.IgnoresMute = false;
+            app.Tick();
+            Assert.IsTrue(_a.Muted && app.IconMuted);
+        });
+    }
+
+    [TestMethod]
+    public void OtherMessagesNeverCoverALiveMicWarning()
+    {
+        _a.IgnoresMute = true;
+        // The same key for both, so the second can't be registered.
+        Run("StartMuted=yes;DeafenHotkey=^!+F24", app =>
+        {
+            StringAssert.Contains(app.Bubble, "Couldn't mute Mic A");
+            StringAssert.Contains(app.Bubble, "hotkey");
+            _a.IgnoresMute = false;
+            app.Tick();
+            Assert.AreEqual("The microphone is muted now.", app.Bubble);
+        });
+    }
+
+    [TestMethod]
+    public void StartingUnmutedCoversEveryMic()
+    {
+        _a.Muted = true;
+        Run("DeviceId=*;StartMuted=unmuted", app => Assert.IsFalse(_a.Muted || _b.Muted));
+    }
+
+    [TestMethod]
+    public void ThePushToTalkKeyWorksAgainAfterAnotherAppMutesStickyMode() => Run("Mode=push-to-talk", app =>
+    {
+        app.LeftClick();
+        Assert.IsFalse(app.HotkeyPolling);
+        _a.Muted = true;
+        app.Tick();
+        Assert.IsTrue(app.HotkeyPolling);
+    });
+
+    [TestMethod]
+    public void ExitRestoresOnlyWhatMicMuteMuted()
+    {
+        _b.Muted = true;
+        Run("DeviceId=*", app =>
+        {
+            app.Press();
+            app.Exit();
+            Assert.IsFalse(_a.Muted);
+            Assert.IsTrue(_b.Muted);
+        });
+    }
+
+    [TestMethod]
+    public void AMicLeftMutedByAShutdownIsUnmutedOnExit()
+    {
+        _a.Muted = true;
+        Run("", app =>
+        {
+            Assert.IsTrue(app.IconMuted);
+            app.Exit();
+            Assert.IsFalse(_a.Muted);
+        });
+    }
+}
