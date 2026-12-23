@@ -60,7 +60,11 @@ public class TrayAppTests
     private readonly string _record = Path.Combine(Path.GetTempPath(), $"micmute-test-{Guid.NewGuid():N}.txt");
 
     [TestCleanup]
-    public void DeleteTheRecord() => File.Delete(_record);
+    public void DeleteTheRecord()
+    {
+        File.Delete(_record);
+        File.Delete(_record + ".tmp"); // left by a save that was made to fail
+    }
 
     // Each call is one session, from launch to a crash unless the test calls Exit.
     private void Run(string ini, Action<App> test)
