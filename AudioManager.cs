@@ -81,6 +81,9 @@ internal sealed class AudioManager : IDisposable
     // that drops out, or that the user switches away from, is remembered if it returns.
     private readonly Dictionary<string, bool> _liveBeforeDeafen = new();
 
+    // Mics that undeafen should have unmuted but couldn't reach. Done when they return.
+    private readonly HashSet<string> _bringBack = new();
+
     private bool _connectedBefore;
     private bool _connectFailureLogged;
     private bool _disposed;
@@ -279,6 +282,7 @@ internal sealed class AudioManager : IDisposable
         EarlierMicLive = false;
         if (!muted) _muteAskedFor = false;
         else if (!_deafening) _muteAskedFor = true;
+        if (muted) _bringBack.Clear();
         if (!HasEndpoint)
             return false;
 
@@ -314,6 +318,8 @@ internal sealed class AudioManager : IDisposable
         _deafening = true;
         _stayMutedAfterDeafen = MutePending || GetMute() == true;
         _liveBeforeDeafen.Clear();
+        foreach (string id in _bringBack) _liveBeforeDeafen[id] = true; // still muted from the last one
+        _bringBack.Clear();
     }
 
     /// <summary>
@@ -323,6 +329,7 @@ internal sealed class AudioManager : IDisposable
     /// </summary>
     public bool EndDeafen()
     {
+        ReopenDeadHandles();
         bool ok = true;
         bool Undo(Endpoint ep) =>
             !_liveBeforeDeafen.GetValueOrDefault(ep.Id) || _stayMutedAfterDeafen || Read(ep) == false || !ep.MutedByUs || Write(ep, false);
@@ -330,14 +337,52 @@ internal sealed class AudioManager : IDisposable
         foreach (var ep in _endpoints)
             if (ep.IsTarget) ok &= Undo(ep);
         // Earlier mics follow the ones in use: not live while the icon says muted.
-        if (GetMute() == false)
-            foreach (var ep in _endpoints)
-                if (!ep.IsTarget) ok &= Undo(ep);
+        if (!_stayMutedAfterDeafen && GetMute() == false)
+        {
+            _bringBack.UnionWith(_liveBeforeDeafen.Where(m => m.Value).Select(m => m.Key));
+            _bringBack.ExceptWith(_endpoints.Where(e => e.IsTarget).Select(e => e.Id));
+            ok &= BringBackMics();
+        }
 
         // With the mics in use muted, only an earlier one can still be failing. Leave that
         // one alone unless the user asked for a mute.
         MutePending &= _stayMutedAfterDeafen && (_muteAskedFor || GetMute() != true);
         ForgetDeafen();
+        return ok;
+    }
+
+    /// <summary>
+    /// Unmute mics that a finished deafen left muted because they were unplugged or no
+    /// longer in use. Call only while the mic in use is live. Muting cancels it.
+    /// </summary>
+    /// <returns>False if one is there but wouldn't unmute.</returns>
+    public bool BringBackMics()
+    {
+        if (_bringBack.Count == 0) return true;
+        using var session = _system.Open();
+        if (session == null) return true; // later
+
+        bool ok = true;
+        foreach (string id in _bringBack.ToArray())
+        {
+            var held = _endpoints.Find(e => e.Id == id);
+            if (held == null && !_restoreOnExit.Contains(id))
+            {
+                _bringBack.Remove(id); // the mute isn't ours
+                continue;
+            }
+            if ((held == null || Read(held) == null) && session.IsActive(id) != true) continue; // later
+            if (held != null && Read(held) == null) Reopen(held);
+            var ep = held ?? Open(session, id);
+            if (ep == null || Read(ep) == null) continue; // later
+
+            _bringBack.Remove(id);
+            bool done = Read(ep) == false || (held != null && !ep.MutedByUs) || Write(ep, false);
+            ok &= done;
+            if (held != null) continue;
+            if (done) _restoreOnExit.Remove(id);
+            ep.Mic.Dispose();
+        }
         return ok;
     }
 
@@ -373,6 +418,12 @@ internal sealed class AudioManager : IDisposable
         return ok;
     }
 
+    private void ReopenDeadHandles()
+    {
+        foreach (var ep in _endpoints)
+            if (Read(ep) == null) Reopen(ep);
+    }
+
     // A mic that can't be read may only have a dead handle, so try a new one.
     // False if it's unplugged. Null if we can't tell, which must not count as gone.
     private bool? Reopen(Endpoint ep)
@@ -393,8 +444,7 @@ internal sealed class AudioManager : IDisposable
     /// </summary>
     public void RestoreMutedMics()
     {
-        foreach (var ep in _endpoints)
-            if (Read(ep) == null) Reopen(ep); // probably just a dead handle
+        ReopenDeadHandles();
         // Only ours: a mic that was muted some other way stays muted. Ones that were
         // muted at launch count only if nothing has gone live since.
         bool allMuted = GetMute() == true;

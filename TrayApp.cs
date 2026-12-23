@@ -549,6 +549,7 @@ internal sealed class TrayApp : Form
     /// </summary>
     private MicLink ConnectMic(bool reopen = false, bool picked = false, bool announce = false)
     {
+        bool ptt = _config.Mode == "push-to-talk";
         bool hadMic = _audio.HasEndpoint;
         bool wantMuted = hadMic ? _muted || _audio.MutePending : _muteOnReconnect;
 
@@ -568,12 +569,13 @@ internal sealed class TrayApp : Form
         if (link == MicLink.Unchanged && !reopen)
         {
             RetryMute();
+            if (!ptt && !wantMuted) _audio.BringBackMics();
             return link;
         }
 
         // Push-to-talk: live only while the key is held (or sticky is on).
-        // Toggle: carry "muted" over to the new mic, but never unmute one.
-        bool ptt = _config.Mode == "push-to-talk";
+        // Toggle: carry "muted" over to the new mic, but never unmute one, except
+        // to finish an undeafen.
         bool talking = ptt && (_pttUniversalDown || _pttStickyUnmuted);
         if (talking)
             wantMuted = false;
@@ -582,6 +584,8 @@ internal sealed class TrayApp : Form
 
         if (ptt || wantMuted)
             _audio.SetMute(wantMuted);
+        else
+            _audio.BringBackMics();
         _muted = _audio.GetMute() ?? false; // never claim a mute we can't confirm
         _micSearchTicks = 0;
         _muteOnReconnect = false;

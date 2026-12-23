@@ -260,6 +260,125 @@ public class TrayAppTests
         });
     }
 
+    private void Unplug(App app, FakeMic mic, string newDefault)
+    {
+        mic.Plugged = false;
+        mic.BreakOpenHandles();
+        app.Windows.Default = app.Windows.Calls = newDefault;
+        app.Tick();
+    }
+
+    private void PlugIn(App app, FakeMic mic, bool asDefault)
+    {
+        mic.Plugged = true;
+        if (asDefault) app.Windows.Default = app.Windows.Calls = mic.Id;
+        app.Tick();
+    }
+
+    [TestMethod]
+    [DataRow("", true)]
+    [DataRow("", false)]
+    [DataRow("DeviceId=*", true)]
+    [DataRow("DeviceId=A", false)]
+    public void AHeadsetUnpluggedDuringUndeafenComesBackLive(string ini, bool asDefault) => Run(ini, app =>
+    {
+        app.Deafen();
+        Unplug(app, _a, "B");
+        app.Deafen();
+        Assert.IsTrue(!_b.Muted && _a.Muted);
+        app.Tick(3);
+        PlugIn(app, _a, asDefault);
+        Assert.IsFalse(_a.Muted || _b.Muted || app.IconMuted);
+        _a.Muted = true; // another app, later on: only brought back once
+        app.Tick(2);
+        Assert.IsTrue(_a.Muted);
+    });
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void AHeadsetUnpluggedDuringUndeafenStaysMutedIfTheUserMutesMeanwhile(bool unmuteAgain) => Run("", app =>
+    {
+        app.Deafen();
+        Unplug(app, _a, "B");
+        app.Deafen();
+        app.Press();
+        if (unmuteAgain) app.Press();
+        PlugIn(app, _a, asDefault: true);
+        Assert.IsTrue(_a.Muted && app.IconMuted);
+    });
+
+    [TestMethod]
+    public void AHeadsetComingBackNeverGoesLiveWhileTheIconSaysMuted() => Run("", app =>
+    {
+        app.Deafen();
+        Unplug(app, _a, "B");
+        app.Deafen();
+        _b.Muted = true; // another app
+        app.Tick();
+        PlugIn(app, _a, asDefault: false);
+        Assert.IsTrue(_a.Muted && _b.Muted && app.IconMuted);
+        PlugIn(app, _a, asDefault: true);
+        Assert.IsTrue(_a.Muted && app.IconMuted);
+    });
+
+    [TestMethod]
+    public void DeafeningAgainWhileTheHeadsetIsAwayStillRemembersIt() => Run("", app =>
+    {
+        app.Deafen();
+        Unplug(app, _a, "B");
+        app.Deafen();
+        app.Deafen();
+        PlugIn(app, _a, asDefault: true);
+        Assert.IsTrue(_a.Muted && app.IconMuted, "deafened");
+        app.Deafen();
+        Assert.IsFalse(_a.Muted || _b.Muted || app.IconMuted);
+    });
+
+    [TestMethod]
+    public void InPushToTalkAHeadsetThatComesBackStaysOff() => Run("Mode=push-to-talk", app =>
+    {
+        app.LeftClick(); // held open
+        app.Deafen();
+        Unplug(app, _a, "B");
+        app.Deafen();
+        app.LeftClick();
+        PlugIn(app, _a, asDefault: false);
+        Assert.IsTrue(_a.Muted);
+    });
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void UndeafenAfterSwitchingMicAlsoBringsBackTheFirstOne(bool newMicWasMuted)
+    {
+        _b.Muted = newMicWasMuted;
+        Run("", app =>
+        {
+            app.Deafen();
+            app.Pick("B");
+            app.Deafen();
+            Assert.AreEqual(newMicWasMuted, _b.Muted);
+            Assert.AreEqual(newMicWasMuted, _a.Muted, "not live while the icon says muted");
+        });
+    }
+
+    [TestMethod]
+    public void UndeafenAfterSwitchingMicLeavesAMuteAnotherAppMade()
+    {
+        _a.Muted = true;
+        Run("", app =>
+        {
+            _a.Muted = false;
+            app.Tick();
+            _a.AnotherAppMutesFirst = true;
+            app.Deafen();
+            app.Pick("B");
+            app.Deafen();
+            Assert.IsTrue(_a.Muted && !_b.Muted);
+        });
+    }
+
     [TestMethod]
     public void SwitchingMicAwayAndBackWhileDeafenedStillUndeafens() => Run("", app =>
     {
