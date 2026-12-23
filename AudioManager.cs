@@ -610,8 +610,13 @@ internal sealed class AudioManager : IDisposable
             try
             {
                 nint p = Marshal.GetComInterfaceForObject<MuteWatcher, IAudioEndpointVolumeCallback>(_watcher);
-                if (ComCall_Notify(pVolume, VT_RegisterControlChangeNotify, p) >= 0) _pNotify = p;
-                else Marshal.Release(p);
+                int hr = ComCall_Notify(pVolume, VT_RegisterControlChangeNotify, p);
+                if (hr >= 0) _pNotify = p;
+                else
+                {
+                    Marshal.Release(p);
+                    Log.Warn($"Can't watch '{name}' for mute changes, hr=0x{hr:X8}");
+                }
             }
             catch (Exception ex) { Log.Warn("Can't watch for mute changes: " + ex.Message); }
         }
