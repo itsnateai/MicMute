@@ -397,6 +397,83 @@ public class AudioManagerTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ExitUnmutesAMicWhoseHandleCanOnlyBeRead(bool switchedAway)
+    {
+        _audio.Connect("");
+        _audio.SetMute(true);
+        if (switchedAway) _audio.Connect("B", dropOthers: true);
+        _a.BreakWrites();
+        _audio.RestoreMutedMics();
+        Assert.IsFalse(_a.Muted);
+    }
+
+    [TestMethod]
+    public void AGuessThatNoLongerHoldsIsNotPassedOnToTheNextSession()
+    {
+        _a.Muted = _b.Muted = true;
+        _windows.Calls = "B";
+        _audio.AdoptMuted = true;
+        _audio.Connect("");
+        CollectionAssert.AreEquivalent(new[] { "A", "B" }, _audio.MutedByUs.ToList(), "still likely");
+        _a.Muted = false; // the user, in Windows
+        _audio.GetMute();
+        Assert.IsFalse(_audio.MutedByUs.Contains("B"));
+        _audio.RestoreMutedMics();
+        Assert.IsTrue(_b.Muted);
+        Assert.IsFalse(_audio.MutedByUs.Any());
+    }
+
+    [TestMethod]
+    public void AMicFromLastTimeThatIsLiveAgainIsNotOursAnyMore()
+    {
+        _windows.Default = _windows.Calls = "B";
+        _audio.TakeOver(new[] { "A" });
+        _audio.Connect("");
+        Assert.IsFalse(_audio.MutedByUs.Any());
+        _a.Muted = true; // the user, in Windows
+        _audio.Connect("");
+        _audio.RestoreMutedMics();
+        Assert.IsTrue(_a.Muted);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void AMicTheUserSwitchedAwayFromIsStillWatched(bool changedByAnotherApp)
+    {
+        _audio.Connect("");
+        _audio.SetMute(true);
+        _audio.Connect("B", dropOthers: true);
+        if (changedByAnotherApp)
+        {
+            _a.Muted = false;
+            _a.Muted = true;
+        }
+        _audio.Connect("B");
+        _audio.RestoreMutedMics();
+        Assert.AreEqual(changedByAnotherApp, _a.Muted);
+    }
+
+    [TestMethod]
+    public void TheRecordCatchesUpAfterAFailedWrite()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"micmute-test-{Guid.NewGuid():N}.txt");
+        try
+        {
+            var record = new MuteRecord(path);
+            record.Save(new[] { "A" });
+            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None))
+                record.Save(Array.Empty<string>()); // can't replace it now
+            Assert.AreEqual("A", File.ReadAllText(path));
+            record.SaveNow(Array.Empty<string>());
+            Assert.AreEqual("", File.ReadAllText(path));
+        }
+        finally { File.Delete(path); File.Delete(path + ".tmp"); }
+    }
+
+    [TestMethod]
     public void ExitUnmutesAMicWhoseHandleHadDied()
     {
         _audio.Connect("");

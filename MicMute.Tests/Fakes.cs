@@ -26,13 +26,19 @@ internal sealed class FakeMic(string id)
     public bool RefusesOpen, IgnoresMute, FailsRead, FailsReadAfterWrite;
     public bool AnotherAppMutesFirst; // in the moment before our next mute
     public bool MutedByApp; // who made the current mute
-    public int OpenHandles, Generation, OpenedGeneration;
+    public int Generation;
+    public readonly List<int> Open = new(); // the generation of each open handle
+    public int OpenHandles => Open.Count;
+    private bool HasWorkingHandle => Plugged && Open.Contains(Generation);
     /// <summary>Whether the app holds a working handle, so it can see changes others make.</summary>
-    public bool Watched => Plugged && !FailsRead && OpenHandles > 0 && OpenedGeneration == Generation;
+    public bool Watched => HasWorkingHandle && !FailsRead;
     /// <summary>Whether it will find out that another app changed it.</summary>
-    public bool Notices => Watched || (!SilentChanges && Plugged && OpenHandles > 0 && OpenedGeneration == Generation);
+    public bool Notices => HasWorkingHandle && (!FailsRead || !SilentChanges);
     /// <summary>Like a restart of the Windows audio service.</summary>
     public void BreakOpenHandles() => Generation++;
+    /// <summary>Open handles can still be read, but no longer change anything.</summary>
+    public void BreakWrites() => WriteGeneration++;
+    public int WriteGeneration;
 }
 
 internal sealed class FakeWindows(params FakeMic[] mics) : IMicSystem, IMicSession
@@ -59,10 +65,10 @@ internal sealed class FakeWindows(params FakeMic[] mics) : IMicSystem, IMicSessi
     private sealed class Handle : IMicHandle
     {
         private readonly FakeMic _mic;
-        private readonly int _generation;
+        private readonly int _generation, _writeGeneration;
         private bool _disposed;
         private bool Dead => _generation != _mic.Generation || !_mic.Plugged;
-        public Handle(FakeMic mic) { _mic = mic; _generation = mic.OpenedGeneration = mic.Generation; mic.OpenHandles++; mic.OnChange += Notify; }
+        public Handle(FakeMic mic) { _mic = mic; _writeGeneration = mic.WriteGeneration; _generation = mic.Generation; mic.Open.Add(_generation); mic.OnChange += Notify; }
         public bool ChangedByOther { get; private set; }
         private void Notify(bool byApp) { if (!Dead) ChangedByOther = !byApp; }
         public string Name => "Mic " + _mic.Id;
@@ -75,7 +81,7 @@ internal sealed class FakeWindows(params FakeMic[] mics) : IMicSystem, IMicSessi
         {
             changed = false;
             Assert.IsFalse(_disposed, "write after release");
-            if (Dead) return false;
+            if (Dead || _writeGeneration != _mic.WriteGeneration) return false;
             if (muted && _mic.AnotherAppMutesFirst)
             {
                 _mic.AnotherAppMutesFirst = false;
@@ -95,7 +101,7 @@ internal sealed class FakeWindows(params FakeMic[] mics) : IMicSystem, IMicSessi
         {
             Assert.IsFalse(_disposed, "released twice");
             _disposed = true;
-            _mic.OpenHandles--;
+            _mic.Open.Remove(_generation);
             _mic.OnChange -= Notify;
         }
     }

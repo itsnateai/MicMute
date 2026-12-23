@@ -7,7 +7,10 @@ namespace MicMute;
 /// </summary>
 internal sealed class MuteRecord(string path)
 {
+    private const int RetryMs = 10_000;
     private string _saved;
+    private long _retryAt;
+    private bool _failureLogged;
 
     public MuteRecord() : this(Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MicMute", "muted-mics.txt")) { }
@@ -29,21 +32,35 @@ internal sealed class MuteRecord(string path)
         }
     }
 
-    /// <summary>Cheap to call every second: only writes when something changed.</summary>
-    /// <param name="keepOld">Only add. For push-to-talk, which mutes and unmutes all the time.</param>
-    public void Save(IEnumerable<string> ids, bool keepOld = false)
+    /// <summary>
+    /// Cheap to call every second: only writes when something changed, and waits a while
+    /// after a failure.
+    /// </summary>
+    public void Save(IEnumerable<string> ids)
     {
-        if (keepOld && _saved != null) ids = ids.Union(_saved.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+        if (Environment.TickCount64 >= _retryAt) SaveNow(ids);
+    }
+
+    /// <summary>For the last save before closing, which can't be tried again later.</summary>
+    public void SaveNow(IEnumerable<string> ids)
+    {
         string text = Join(ids);
         if (text == _saved) return;
-        _saved = text; // even if it fails below, so a read-only disk isn't tried every second
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             File.WriteAllText(path + ".tmp", text);
             File.Move(path + ".tmp", path, overwrite: true);
+            _saved = text;
+            _retryAt = 0;
+            _failureLogged = false;
         }
-        catch (Exception ex) { Log.Warn("Couldn't save the record of muted mics: " + ex.Message); }
+        catch (Exception ex)
+        {
+            _retryAt = Environment.TickCount64 + RetryMs;
+            if (!_failureLogged) Log.Warn("Couldn't save the record of muted mics: " + ex.Message);
+            _failureLogged = true;
+        }
     }
 
     private static string Join(IEnumerable<string> ids) => string.Join("\n", ids.Distinct().Order(StringComparer.Ordinal));

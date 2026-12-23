@@ -63,9 +63,11 @@ public class RandomisedMuteTests
             }
             if (link == MicLink.None) { audio.Release(); if (deafened) { audio.ForgetDeafen(); deafened = false; } wantMuted = had && want; return; }
             askedToMute |= want && !deafened;
-            if (want) ForgetReturning();
-            if (link == MicLink.Changed || reopen) { if (want) audio.SetMute(true); }
-            else if (audio.MutePending) audio.SetMute(true);
+            if (link == MicLink.Changed || reopen ? want : audio.MutePending)
+            {
+                audio.SetMute(true);
+                ForgetReturning();
+            }
             if (!want) audio.BringBackMics();
             wantMuted = audio.GetMute() ?? false;
         }
@@ -79,7 +81,7 @@ public class RandomisedMuteTests
             for (int m = 0; m < mics.Length; m++)
             {
                 bool inUse = audio.TargetNames.Split(" + ").Contains("Mic " + mics[m].Id) || audio.GetMute() == false;
-                if (audio.GetMute() == false && mics[m].Muted && !mutedByHand && liveSinceDeafen.Contains(mics[m])) mayReturn.Add(mics[m]);
+                if (audio.GetMute() != true && mics[m].Muted && !mutedByHand && liveSinceDeafen.Contains(mics[m])) mayReturn.Add(mics[m]);
                 if (inUse && mics[m].Muted && owned[m] && liveAtDeafen.Contains(mics[m])
                     && !mics[m].IgnoresMute && !unsure.Contains(mics[m]) && !mutedByHand && !windows.CannotTellIfActive)
                 {
@@ -151,7 +153,7 @@ public class RandomisedMuteTests
                         mic.Muted = !mic.Muted;
                         leftMuted.Remove(mic);
                     }
-                    audio.GetMute();
+                    Connect(false, false); // the next once-a-second look
                     if (!mic.Muted && mic.Watched) leftMuted.Remove(mic); // it saw that
                     break;
                 case 7:
@@ -188,7 +190,7 @@ public class RandomisedMuteTests
                     mic.FailsRead = !mic.FailsRead;
                     unsure.Add(mic);
                     step = $"{mic.Id} unreadable={mic.FailsRead}";
-                    audio.GetMute(); // the next once-a-second look
+                    Connect(false, false); // the next once-a-second look
                     break;
                 case 14:
                     mic.AnotherAppMutesFirst = true;
