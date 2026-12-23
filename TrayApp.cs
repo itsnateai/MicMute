@@ -905,6 +905,7 @@ internal sealed class TrayApp : Form
             }
 
             bool? currentMute = RefreshMic();
+            ExpireLiveWarning();
             if (currentMute == null)
                 return;
 
@@ -2024,6 +2025,13 @@ internal sealed class TrayApp : Form
         _osdForm?.ShowNotification(text, _muted, LiveWarningMs);
     }
 
+    // Once every mic is safe the warning is over. A later failure gets its own,
+    // which may be about a different mic.
+    private void ExpireLiveWarning()
+    {
+        if (!_audio.MayBeLive) _liveWarningUntil = 0;
+    }
+
     private void ShowTimedTooltip(string text, int durationMs)
     {
         // Show notification with actual text in the OSD. Duration is
@@ -2031,8 +2039,8 @@ internal sealed class TrayApp : Form
         // conflict, mic disconnected, startup errors) need longer than
         // the 3s cap that used to be here.
         // Null-guard: _osdForm may not exist yet during early ctor paths.
-        if (Environment.TickCount64 < _liveWarningUntil
-            && _audio.MayBeLive)
+        ExpireLiveWarning();
+        if (Environment.TickCount64 < _liveWarningUntil)
         {
             text = _liveWarning + "\n" + text;
             durationMs = LiveWarningMs;

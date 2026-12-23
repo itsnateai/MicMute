@@ -431,6 +431,21 @@ public class TrayAppTests
     }
 
     [TestMethod]
+    public void AnOldWarningIsNotShownAgainForADifferentMic() => Run("MuteLock=1", app =>
+    {
+        _a.IgnoresMute = true;
+        app.Press();
+        StringAssert.Contains(app.Bubble, "Couldn't mute Mic A");
+        app.Pick("B");
+        Assert.IsTrue(_b.Muted && app.IconMuted);
+        _b.Muted = false; // another app
+        _b.IgnoresMute = true;
+        app.Tick(4);
+        StringAssert.Contains(app.Bubble, "couldn't keep your mic muted");
+        Assert.IsFalse(app.Bubble.Contains("Mic A"), app.Bubble);
+    });
+
+    [TestMethod]
     public void StartingUnmutedCoversEveryMic()
     {
         _a.Muted = true;

@@ -98,7 +98,8 @@ internal sealed class AudioManager : IDisposable
 
     /// <summary>
     /// A mic that is already muted when we first connect was muted by us in an
-    /// earlier session that never got to unmute it (shutdown, crash).
+    /// earlier session that never got to unmute it (shutdown, crash). Never applies
+    /// with every mic under control, where some may be muted on purpose.
     /// </summary>
     public bool AdoptMuted { get; set; }
 
@@ -203,7 +204,7 @@ internal sealed class AudioManager : IDisposable
             bool ours = _restoreOnExit.Remove(ep.Id) || old is { MutedByUs: true };
             ep.MutedByUs = ours && ep.LastMuted;
             ep.LiveBeforeDeafen = old?.LiveBeforeDeafen;
-            if (AdoptMuted && !_connectedBefore && ep.LastMuted) _adopted.Add(ep.Id);
+            if (AdoptMuted && !all && !_connectedBefore && ep.LastMuted) _adopted.Add(ep.Id);
         }
         _connectedBefore = true;
 
@@ -384,7 +385,9 @@ internal sealed class AudioManager : IDisposable
         // muted at launch count only if nothing has gone live since.
         bool allMuted = GetMute() == true;
         foreach (var ep in _endpoints)
-            if (ep.MutedByUs || (allMuted && _adopted.Contains(ep.Id))) Write(ep, false);
+            if ((ep.MutedByUs || (allMuted && _adopted.Contains(ep.Id)))
+                && !Write(ep, false) && Reopen(ep) == true)
+                Write(ep, false); // the old handle was dead
 
         if (_restoreOnExit.Count == 0) return;
         using var session = _system.Open();

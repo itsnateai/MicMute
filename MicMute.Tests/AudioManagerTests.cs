@@ -278,6 +278,31 @@ public class AudioManagerTests
     }
 
     [TestMethod]
+    public void NothingIsAdoptedIfAllMicrophonesWasPickedBeforeTheFirstMicAppeared()
+    {
+        _a.Muted = true;
+        _audio.AdoptMuted = true;
+        _windows.Down = true;
+        Assert.AreEqual(MicLink.None, _audio.Connect(""));
+        _windows.Down = false;
+        _audio.Connect(Config.AllMics);
+        _audio.SetMute(true);
+        _audio.RestoreMutedMics();
+        Assert.IsTrue(_a.Muted);
+        Assert.IsFalse(_b.Muted);
+    }
+
+    [TestMethod]
+    public void ExitUnmutesAMicWhoseHandleHadDied()
+    {
+        _audio.Connect("");
+        _audio.SetMute(true);
+        _a.BreakOpenHandles();
+        _audio.RestoreMutedMics();
+        Assert.IsFalse(_a.Muted);
+    }
+
+    [TestMethod]
     public void AMuteThatWorkedButCouldNotBeCheckedIsStillUndoneOnExit()
     {
         _audio.Connect("");

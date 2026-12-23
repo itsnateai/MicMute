@@ -27,7 +27,7 @@ internal sealed class FakeWindows(params FakeMic[] mics) : IMicSystem, IMicSessi
     public string Calls = mics.Length > 0 ? mics[0].Id : "";
     public bool Down, SpeakersMuted, CannotTellIfActive;
 
-    private FakeMic Find(string id) => mics.FirstOrDefault(m => m.Id == id);
+    private FakeMic? Find(string id) => mics.FirstOrDefault(m => m.Id == id);
     public IMicSession Open() => Down ? null! : this;
     public string GetDefaultId(int role) => role == 0 ? Default : Calls;
     public List<string> GetActiveIds() => mics.Where(m => m.Plugged).Select(m => m.Id).ToList();
