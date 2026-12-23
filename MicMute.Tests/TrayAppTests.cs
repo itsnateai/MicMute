@@ -374,6 +374,21 @@ public class TrayAppTests
     });
 
     [TestMethod]
+    public void MuteLockDoesNotUndoAHeadsetComingBackLate() => Run("MuteLock=1", app =>
+    {
+        app.Deafen();
+        Unplug(app, _a, "B");
+        app.Deafen();
+        _a.IgnoresMute = true;
+        PlugIn(app, _a, asDefault: true);
+        app.Tick(2);
+        Assert.IsTrue(app.IconMuted);
+        _a.IgnoresMute = false;
+        app.Tick(3);
+        Assert.IsFalse(_a.Muted || _b.Muted || app.IconMuted);
+    });
+
+    [TestMethod]
     public void ADefaultHeadsetComesBackLiveWhenTheCallsMicStoodIn() => Run("", app =>
     {
         app.Windows.Calls = "B";
@@ -881,6 +896,45 @@ public class TrayAppTests
             Assert.IsFalse(_a.Muted);
             Assert.AreEqual("B", File.ReadAllText(_record));
         });
+    }
+
+    [TestMethod]
+    public void AMuteThatOnlyPartlyWorkedIsSavedAtOnce() => Run("DeviceId=*", app =>
+    {
+        _b.IgnoresMute = true;
+        app.Press();
+        Assert.AreEqual("A", File.ReadAllText(_record));
+    });
+
+    [TestMethod]
+    public void WithoutAMicThereIsNoRecordSoTheNextSessionStillGuesses()
+    {
+        _a.Muted = true; // left by a version that kept no record
+        _a.Plugged = _b.Plugged = false;
+        Run("", app => { app.Tick(20); app.Exit(); });
+        Assert.IsFalse(File.Exists(_record));
+        _a.Plugged = _b.Plugged = true;
+        Run("", app => { app.Tick(); app.Exit(); });
+        Assert.IsFalse(_a.Muted);
+    }
+
+    [TestMethod]
+    public void ARecordThatIsLockedAtLaunchIsReadLaterAndNeverOverwritten()
+    {
+        _b.Muted = true; // MicMute's, from last time
+        _a.Muted = true; // on purpose
+        File.WriteAllText(_record, "B");
+        var locked = File.Open(_record, FileMode.Open, FileAccess.Read, FileShare.None);
+        Run("", app =>
+        {
+            app.Tick(2);
+            locked.Dispose();
+            Assert.AreEqual("B", File.ReadAllText(_record));
+            app.Tick();
+            app.Exit();
+        });
+        Assert.IsFalse(_b.Muted);
+        Assert.IsTrue(_a.Muted, "there was a record, so no guessing");
     }
 
     [TestMethod]

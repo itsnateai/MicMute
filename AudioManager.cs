@@ -132,13 +132,18 @@ internal sealed class AudioManager : IDisposable
 
     /// <summary>Mics that are muted because of us, in use or not. What exit would unmute.</summary>
     public IEnumerable<string> MutedByUs =>
-        _endpoints.Where(e => e.MutedByUs || (AllMutedAtLastLook && _adopted.Contains(e.Id)))
-            .Select(e => e.Id).Union(_leftMuted.Keys);
+        _endpoints.Where(IsOurs).Select(e => e.Id).Union(_leftMuted.Keys);
+
+    // The one rule for whose mute it is. One that was there at launch counts only while
+    // every mic in use has stayed muted since.
+    private bool IsOurs(Endpoint ep) => ep.MutedByUs || (_adopted.Contains(ep.Id)
+        && _endpoints.TrueForAll(e => !e.IsTarget || e.LastMuted));
 
     /// <summary>Mics that are live and in our hands, so push-to-talk will mute them again.</summary>
     public IEnumerable<string> LiveMics => _endpoints.Where(e => !e.LastMuted).Select(e => e.Id);
 
-    private bool AllMutedAtLastLook => _endpoints.TrueForAll(e => !e.IsTarget || e.LastMuted);
+    /// <summary>False until the first mic is found.</summary>
+    public bool HasConnected => _connectedBefore;
 
     /// <summary>
     /// Names of mics we should control but can't open. They may be live. Empty if
@@ -226,7 +231,7 @@ internal sealed class AudioManager : IDisposable
             var ep = dropOthers ? null : reopen ? Open(session, old.Id) : old;
             if (ep == null)
             {
-                if (old.MutedByUs) _leftMuted[old.Id] = old.Mic; // still open, to keep watching it
+                if (IsOurs(old)) LeaveMuted(old.Id, old.Mic); // still open, to keep watching it
                 if (dropOthers) _letGo.Add(old.Id);
                 continue;
             }
@@ -273,10 +278,10 @@ internal sealed class AudioManager : IDisposable
 
     public void Release()
     {
+        foreach (var ep in _endpoints) Read(ep); // one last look, in case it has gone live
         foreach (var ep in _endpoints)
         {
-            Read(ep); // one last look, in case it has gone live
-            if (ep.MutedByUs) _leftMuted[ep.Id] = null;
+            if (IsOurs(ep)) LeaveMuted(ep.Id, null);
             ep.Mic.Dispose();
         }
         _endpoints.Clear();
@@ -330,12 +335,11 @@ internal sealed class AudioManager : IDisposable
                 if (Reopen(ep) == false)
                 {
                     // An earlier mic that has since been unplugged. Nothing to control.
-                    if (ep.MutedByUs) _leftMuted[ep.Id] = null;
+                    if (IsOurs(ep)) LeaveMuted(ep.Id, null);
                     ep.Mic.Dispose();
                     _endpoints.Remove(ep);
                     continue;
                 }
-                if (Write(ep, muted)) continue;
             }
             ok = false;
         }
@@ -376,7 +380,7 @@ internal sealed class AudioManager : IDisposable
         {
             _bringBack.UnionWith(_liveBeforeDeafen.Where(m => m.Value).Select(m => m.Key));
             _bringBack.ExceptWith(_endpoints.Where(e => e.IsTarget && Read(e) != null).Select(e => e.Id));
-            ok &= BringBackMics();
+            ok &= BringBackMics(out _);
         }
 
         // With the mics in use muted, only an earlier one can still be failing. Leave that
@@ -390,9 +394,11 @@ internal sealed class AudioManager : IDisposable
     /// Unmute mics that a finished deafen left muted because they were unplugged or no
     /// longer in use. Waits while the mic in use is muted. Muting cancels it.
     /// </summary>
+    /// <param name="inUse">One of them is in use now, so what the icon shows has changed.</param>
     /// <returns>False if one is there but wouldn't unmute. The next call tries it again.</returns>
-    public bool BringBackMics()
+    public bool BringBackMics(out bool inUse)
     {
+        inUse = false;
         if (_bringBack.Count == 0) return true;
         var others = _endpoints.Where(e => e.IsTarget && !_bringBack.Contains(e.Id)).Select(Read).ToList();
         if (others.Count > 0 && !others.Contains(false))
@@ -429,10 +435,16 @@ internal sealed class AudioManager : IDisposable
             bool done = !ep.MutedByUs || Write(ep, false);
             ok &= done;
             if (done) _bringBack.Remove(id);
-            if (!held && done) TakeLeftMuted(id);
+            inUse |= done && ep.IsTarget;
+            if (held) continue;
+            _leftMuted[id] = ep.Mic; // it may have been reopened
+            if (done) TakeLeftMuted(id);
         }
         return ok;
     }
+
+    /// <summary>A mic in use is still waiting to be unmuted by <see cref="BringBackMics"/>.</summary>
+    public bool BringingBackMicInUse => _endpoints.Exists(e => e.IsTarget && _bringBack.Contains(e.Id));
 
     // Look at the mics we left muted, and forget those whose mute isn't ours any more.
     private void CheckLeftMuted(IMicSession session)
@@ -450,6 +462,12 @@ internal sealed class AudioManager : IDisposable
             _leftMuted[id] = mic;
             if (changed || mic?.GetMute() == false) TakeLeftMuted(id);
         }
+    }
+
+    private void LeaveMuted(string id, IMicHandle mic)
+    {
+        _leftMuted[id] = mic;
+        _adopted.Remove(id); // tracked here from now on
     }
 
     // Stop tracking a mic we left muted. True if the mute was still ours.
@@ -521,12 +539,8 @@ internal sealed class AudioManager : IDisposable
     public void RestoreMutedMics()
     {
         ReopenDeadHandles();
-        // Only ours: a mic that was muted some other way stays muted. Ones that were
-        // muted at launch count only if nothing has gone live since.
-        bool allMuted = GetMute() == true;
-        foreach (var ep in _endpoints)
-            if (ep.MutedByUs || (allMuted && _adopted.Contains(ep.Id)))
-                Unmute(ep);
+        // Only ours: a mic that was muted some other way stays muted.
+        foreach (var ep in _endpoints.Where(IsOurs).ToList()) Write(ep, false);
 
         if (_leftMuted.Count == 0) return;
         using var session = _system.Open();
@@ -536,14 +550,11 @@ internal sealed class AudioManager : IDisposable
         {
             if (_leftMuted[id] is not { } mic) continue; // away: left for the next session
             var ep = new Endpoint { Id = id, Mic = mic };
-            bool done = Unmute(ep);
+            bool done = Write(ep, false);
             _leftMuted[id] = ep.Mic; // it may have been reopened
             if (done) TakeLeftMuted(id);
         }
     }
-
-    // A handle can stop taking changes while it still reads, so try once with a new one.
-    private bool Unmute(Endpoint ep) => Write(ep, false) || (Reopen(ep) == true && Write(ep, false));
 
     private Endpoint Open(IMicSession session, string id)
     {
@@ -574,6 +585,19 @@ internal sealed class AudioManager : IDisposable
 
     private bool Write(Endpoint ep, bool muted)
     {
+        // The handle may be dead, or still read but no longer take changes.
+        if (TryWrite(ep, muted) || (Reopen(ep) == true && TryWrite(ep, muted)))
+        {
+            _writeFailureLogged.Remove(ep.Id);
+            return true;
+        }
+        if (_writeFailureLogged.Add(ep.Id)) // retried every second, so log the first of a run only
+            Log.Warn($"SetMute({muted}) did not take effect on '{ep.Name}'");
+        return false;
+    }
+
+    private bool TryWrite(Endpoint ep, bool muted)
+    {
         bool? before = Read(ep);
         bool wasLive = before == false;
         if (_deafening && muted && before != null) _liveBeforeDeafen.TryAdd(ep.Id, wasLive);
@@ -582,16 +606,7 @@ internal sealed class AudioManager : IDisposable
         // If Windows says nothing changed, another app muted it just before we did.
         if (accepted && changed && muted && wasLive) ep.MutedByUs = true;
         if (accepted && changed && !muted) WentLive(ep);
-        if (accepted && Read(ep) == muted)
-        {
-            _writeFailureLogged.Remove(ep.Id);
-            return true;
-        }
-        if (_writeFailureLogged.Add(ep.Id)) // retried every second, so log the first of a run only
-        {
-            Log.Warn($"SetMute({muted}) did not take effect on '{ep.Name}'");
-        }
-        return false;
+        return accepted && Read(ep) == muted;
     }
 
     // ── Windows Core Audio ───────────────────────────────────────────────
