@@ -575,7 +575,7 @@ internal sealed class TrayApp : Form
         if (link == MicLink.Unchanged && !reopen)
         {
             RetryMute();
-            if (!wantMuted) BringBackMics();
+            BringBackMics();
             return link;
         }
 

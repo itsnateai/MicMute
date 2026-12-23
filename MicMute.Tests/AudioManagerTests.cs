@@ -410,6 +410,17 @@ public class AudioManagerTests
     }
 
     [TestMethod]
+    public void LettingGoOfAMicLooksAtItOneLastTime()
+    {
+        _a.SilentChanges = true;
+        _audio.Connect("");
+        _audio.SetMute(true);
+        _a.Muted = false; // the user, in Windows
+        _audio.Release();
+        Assert.IsFalse(_audio.MutedByUs.Any());
+    }
+
+    [TestMethod]
     public void AGuessThatNoLongerHoldsIsNotPassedOnToTheNextSession()
     {
         _a.Muted = _b.Muted = true;
