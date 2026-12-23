@@ -4,7 +4,7 @@
 
 All notable changes to MicMute are documented here.
 
-## [2.4.0] - Unreleased
+## [2.4.0] - 2026-12-23
 
 ### Fixed
 - **MicMute now follows the Windows default mic.** It looked up the default only at startup, after sleep, or when the current mic disappeared. If you plugged in a headset and Windows switched to it, MicMute kept controlling the old mic, so the icon could say muted while the headset was live. It now switches within a second and stays muted if you were muted. Mics it was already controlling keep following your mute until they are unplugged.

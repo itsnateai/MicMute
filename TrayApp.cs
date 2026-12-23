@@ -517,7 +517,7 @@ internal sealed class TrayApp : Form
 
     private void UpdatePinnedBubble()
     {
-        if (_pttStickyUnmuted)
+        if (_pttStickyUnmuted && !_muted) // deafen can mute it meanwhile
             _osdForm?.SetPinned("PTT \u2014 mic listening", isMuted: false);
         else if (_config.OsdWhileMuted && _muted && _audio.HasEndpoint)
             _osdForm?.SetPinned("Mic Muted", isMuted: true);
@@ -533,6 +533,7 @@ internal sealed class TrayApp : Form
     /// </summary>
     private MicLink ConnectMic(bool reopen = false, bool picked = false, bool announce = false)
     {
+        _connectMuteFailed = false;
         bool hadMic = _audio.HasEndpoint;
         bool wantMuted = hadMic ? _muted : _muteOnReconnect;
 
@@ -566,6 +567,7 @@ internal sealed class TrayApp : Form
 
         if (!applied && wantMuted)
         {
+            _connectMuteFailed = true;
             Log.Error("Couldn't mute the new microphone — it may be hot");
             ShowTimedTooltip("\u26a0 Couldn't mute " + ShortMicName() + ".\nMic may be live \u2014 check Windows.", 8000);
         }
@@ -575,6 +577,10 @@ internal sealed class TrayApp : Form
         }
         return link;
     }
+
+    // The last ConnectMic couldn't mute the mic and is warning about it. Callers
+    // must not cover that warning with a success message.
+    private bool _connectMuteFailed;
 
     // A mic we should mute but can't open must never be passed over silently.
     private void WarnUncontrolled()
@@ -1628,7 +1634,7 @@ internal sealed class TrayApp : Form
         if (!_config.Save())
             ShowTimedTooltip("Mic source changed, but settings couldn't be saved.\nCheck permissions on MicMute.ini.", 4000);
 
-        if (link == MicLink.None)
+        if (link == MicLink.None || _connectMuteFailed)
             return;
         if (_audio.UsingFallback || _audio.UncontrolledNames != "")
         {
@@ -1651,7 +1657,9 @@ internal sealed class TrayApp : Form
     {
         if (ConnectMic(reopen: true) == MicLink.None)
             ShowTimedTooltip("No microphone found.", 5000);
-        else
+        else if (_audio.UncontrolledNames != "")
+            WarnUncontrolled();
+        else if (!_connectMuteFailed)
             ShowTimedTooltip("Microphone reinitialised.", 3000);
     }
 
@@ -1962,7 +1970,7 @@ internal sealed class TrayApp : Form
 
         if (_audio.HasEndpoint && _muted)
             _audio.SetMute(false);
-        _audio.RestoreReleasedMics();
+        _audio.RestoreMutedMics();
 
         Application.Exit();
     }
