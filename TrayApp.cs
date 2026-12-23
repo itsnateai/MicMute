@@ -114,7 +114,7 @@ internal sealed class TrayApp : Form
         // With a record of what we muted there is no need to guess.
         var mutedLastTime = _muteRecord.Load();
         if (mutedLastTime != null) _audio.TakeOver(mutedLastTime);
-        _audio.AdoptMuted = mutedLastTime == null && _config.DeviceId != Config.AllMics;
+        _audio.AdoptMuted = mutedLastTime == null && !_muteRecord.Unread && _config.DeviceId != Config.AllMics;
 
         // Load icons
         LoadIcons();
@@ -610,7 +610,13 @@ internal sealed class TrayApp : Form
     // Finish an undeafen for a mic that was away. It can need a moment after it's plugged in.
     private void BringBackMics()
     {
-        if (_audio.BringBackMics()) _bringBackFails = 0;
+        bool ok = _audio.BringBackMics(out bool inUse);
+        if (inUse) // our doing, so Mute Lock mustn't take it for another app's
+        {
+            _muted = _audio.GetMute() ?? false;
+            SyncTrayIcon();
+        }
+        if (ok) _bringBackFails = 0;
         else if (++_bringBackFails == 3)
             ShowTimedTooltip("Couldn't unmute a mic that was muted by deafen.\nMicMute will keep trying.", 5000);
     }
@@ -623,6 +629,15 @@ internal sealed class TrayApp : Form
     /// </summary>
     private void RecordMutes(bool closing = false)
     {
+        if (_muteRecord.Unread)
+        {
+            var mutedLastTime = _muteRecord.Load();
+            if (_muteRecord.Unread) return; // never overwrite what we haven't read
+            if (mutedLastTime != null) _audio.TakeOver(mutedLastTime);
+        }
+        // Until a mic is found we don't know what an older version left muted.
+        if (!_muteRecord.Exists && !_audio.HasConnected) return;
+
         // Push-to-talk mutes and unmutes all the time. The mics it holds open count as
         // muted, so that it doesn't write to disk on every key press.
         var ids = !closing && _config.Mode == "push-to-talk"
@@ -772,7 +787,9 @@ internal sealed class TrayApp : Form
         bool newState = stillTryingToMute || !current.Value;
         if (newState)
             _audio.KeepMutedAfterDeafen(); // before the write, which can fail and be retried
-        if (!_audio.SetMute(newState))
+        bool ok = _audio.SetMute(newState);
+        RecordMutes(); // even if it failed: some of the mics may have been muted
+        if (!ok)
         {
             _muted = _audio.GetMute() ?? false;
             SyncTrayIcon();
@@ -786,7 +803,6 @@ internal sealed class TrayApp : Form
         _muted = newState;
         RememberMute();
         SyncTrayIcon();
-        RecordMutes();
         ShowOsd();
         PlayFeedback();
         if (_muted) WarnUncontrolled();
@@ -949,7 +965,7 @@ internal sealed class TrayApp : Form
                 return;
 
             bool externalMuted = currentMute.Value;
-            if (_config.MuteLock && _muted && externalMuted)
+            if (_config.MuteLock && _muted && externalMuted && !_audio.BringingBackMicInUse)
             {
                 bool alreadyWarned = _audio.EarlierMicLive;
                 if (!_audio.RemuteEarlierMics() && !alreadyWarned)

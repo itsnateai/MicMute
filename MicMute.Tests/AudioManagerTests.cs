@@ -410,6 +410,67 @@ public class AudioManagerTests
     }
 
     [TestMethod]
+    public void AMuteIsRetriedWithANewHandleWhenTheOldOneCanOnlyBeRead()
+    {
+        _audio.Connect("");
+        _a.BreakWrites();
+        Assert.IsTrue(_audio.SetMute(true));
+        Assert.IsTrue(_a.Muted);
+    }
+
+    [TestMethod]
+    public void AMicSwitchedAwayFromIsBroughtBackEvenIfItsHandleCanOnlyBeRead()
+    {
+        _audio.Connect("");
+        _audio.BeginDeafen();
+        _audio.SetMute(true);
+        _audio.Connect("B", dropOthers: true);
+        _audio.SetMute(true);
+        _a.BreakWrites();
+        Assert.IsTrue(_audio.EndDeafen());
+        Assert.IsFalse(_a.Muted || _b.Muted);
+    }
+
+    [TestMethod]
+    [DataRow("switch")]
+    [DataRow("lost")]
+    [DataRow("unplugged")]
+    public void AMicMutedAtLaunchIsNotForgottenWhenItIsLetGo(string how)
+    {
+        _a.Muted = true;
+        _audio.AdoptMuted = true;
+        _audio.Connect("");
+        if (how == "switch") _audio.Connect("B", dropOthers: true);
+        if (how == "lost") _audio.Release();
+        if (how == "unplugged")
+        {
+            _windows.Default = _windows.Calls = "B";
+            _audio.Connect("");
+            _a.Plugged = false;
+            _audio.SetMute(true);
+            _a.Plugged = true;
+        }
+        CollectionAssert.Contains(_audio.MutedByUs.ToList(), "A");
+        _audio.RestoreMutedMics();
+        Assert.IsFalse(_a.Muted);
+    }
+
+    [TestMethod]
+    public void AGuessIsOverForGoodOnceAnotherAppChangesAMicWeLetGoOf()
+    {
+        _a.Muted = true;
+        _audio.AdoptMuted = true;
+        _audio.Connect("");
+        _audio.Connect("B", dropOthers: true);
+        _a.Muted = false; // another app
+        _a.Muted = true;
+        _audio.Connect("B");
+        _audio.Connect("A", dropOthers: true);
+        _audio.RestoreMutedMics();
+        Assert.IsTrue(_a.Muted);
+    }
+
+    [TestMethod]
     public void LettingGoOfAMicLooksAtItOneLastTime()
     {
         _a.SilentChanges = true;
