@@ -1,0 +1,162 @@
+namespace MicMute.Tests;
+
+/// <summary>
+/// Random sequences of everything that can happen to the mics, checking after each
+/// step that no mic goes live unless the user asked for it.
+/// </summary>
+[TestClass]
+public class RandomisedMuteTests
+{
+    [TestMethod]
+    [DataRow(0)]
+    [DataRow(1)]
+    [DataRow(2)]
+    [DataRow(3)]
+    public void NoMicGoesLiveUnasked(int block)
+    {
+        for (int seed = block * 10_000; seed < block * 10_000 + 5_000; seed++)
+            RunOne(seed);
+    }
+
+    private static void RunOne(int seed)
+    {
+        var random = new Random(seed);
+        var mics = new[] { new FakeMic("A"), new FakeMic("B"), new FakeMic("C") };
+        foreach (var mic in mics) mic.Muted = random.Next(4) == 0;
+        var launchedMuted = mics.Where(m => m.Muted).ToHashSet();
+        var windows = new FakeWindows(mics);
+        string chosen = random.Next(3) switch { 0 => "", 1 => Config.AllMics, _ => "B" };
+        bool adopt = chosen != Config.AllMics;
+        var audio = new AudioManager(windows) { AdoptMuted = adopt };
+        var steps = new List<string> { $"start '{chosen}' muted at launch: {string.Join(",", launchedMuted.Select(m => m.Id))}" };
+
+        bool wantMuted = false, deafened = false, mutedByHand = false;
+        var liveSinceDeafen = new HashSet<FakeMic>();
+
+        void Fail(string why) => Assert.Fail($"seed {seed}: {why}\n{string.Join("\n", steps)}\n" +
+            string.Join(" ", mics.Select(m => $"{m.Id}:{(m.Muted ? "muted" : "LIVE")}")));
+
+        // What TrayApp does whenever the mic may have changed.
+        void Connect(bool reopen, bool picked)
+        {
+            bool had = audio.HasEndpoint;
+            bool want = wantMuted || audio.MutePending;
+            var link = audio.Connect(chosen, reopen, picked);
+            if (link == MicLink.None) { audio.Release(); if (deafened) { audio.ForgetDeafen(); deafened = false; } wantMuted = had && want; return; }
+            if (link == MicLink.Changed || reopen) { if (want) audio.SetMute(true); }
+            else if (audio.MutePending) audio.SetMute(true);
+            wantMuted = audio.GetMute() ?? false;
+        }
+
+        void Undeafen(string step, bool[] before, bool[] owned)
+        {
+            audio.EndDeafen();
+            deafened = false;
+            wantMuted = audio.GetMute() ?? false;
+            for (int m = 0; m < mics.Length; m++)
+            {
+                if (!before[m] || mics[m].Muted) continue;
+                steps.Add(step);
+                if (mutedByHand) Fail($"undeafen opened {mics[m].Id}, but the user was muted");
+                if (!liveSinceDeafen.Contains(mics[m])) Fail($"undeafen opened {mics[m].Id}, which was muted before");
+                if (!owned[m]) Fail($"undeafen undid someone else's mute of {mics[m].Id}");
+                steps.RemoveAt(steps.Count - 1);
+            }
+        }
+
+        Connect(false, false);
+        for (int i = 0; i < 30; i++)
+        {
+            var mic = mics[random.Next(mics.Length)];
+            var before = mics.Select(m => m.Muted).ToArray();
+            var owned = mics.Select(m => m.MutedByApp).ToArray();
+            string step;
+            bool mayUnmute = false;
+            switch (random.Next(14))
+            {
+                case 0 or 1:
+                    step = "mute";
+                    if (deafened) { audio.KeepMutedAfterDeafen(); mutedByHand = true; }
+                    bool ok = audio.SetMute(true);
+                    wantMuted = audio.GetMute() ?? false;
+                    if (ok && audio.GetMute() == false) { steps.Add(step); Fail("said it was muted"); }
+                    break;
+                case 2:
+                    step = "unmute"; mayUnmute = true;
+                    audio.SetMute(false);
+                    wantMuted = audio.GetMute() ?? false;
+                    break;
+                case 3 or 4 when !deafened:
+                    step = "deafen";
+                    mutedByHand = audio.MutePending || audio.GetMute() == true;
+                    liveSinceDeafen = mics.Where(m => !m.Muted).ToHashSet();
+                    audio.BeginDeafen();
+                    deafened = true;
+                    if (audio.SetMute(true)) { wantMuted = true; break; }
+                    step += " (failed)"; mayUnmute = true;
+                    Undeafen(step, before, owned);
+                    break;
+                case 5 when deafened:
+                    step = "undeafen"; mayUnmute = true;
+                    Undeafen(step, before, owned);
+                    break;
+                case 6:
+                    step = "other app toggles " + mic.Id; mayUnmute = true;
+                    mic.Muted = !mic.Muted;
+                    // It can't know about a change made while it wasn't connected to the mic.
+                    if (mic.Watched) mic.MutedByApp = false;
+                    if (!mic.Muted) liveSinceDeafen.Add(mic);
+                    audio.GetMute();
+                    break;
+                case 7:
+                    step = "default -> " + mic.Id;
+                    windows.Default = mic.Id;
+                    if (random.Next(2) == 0) windows.Calls = mic.Id;
+                    Connect(false, false);
+                    break;
+                case 8:
+                    chosen = random.Next(3) switch { 0 => "", 1 => Config.AllMics, _ => mic.Id };
+                    step = $"pick '{chosen}'";
+                    Connect(false, true);
+                    break;
+                case 9:
+                    mic.Plugged = !mic.Plugged;
+                    if (!mic.Plugged) mic.Generation++;
+                    step = $"{mic.Id} plugged={mic.Plugged}";
+                    Connect(false, false);
+                    break;
+                case 10:
+                    mic.IgnoresMute = !mic.IgnoresMute;
+                    step = $"{mic.Id} ignores mute={mic.IgnoresMute}";
+                    break;
+                case 11:
+                    mic.BreakOpenHandles();
+                    step = $"{mic.Id} handle dies";
+                    break;
+                case 12:
+                    windows.CannotTellIfActive = !windows.CannotTellIfActive;
+                    step = $"windows can't tell={windows.CannotTellIfActive}";
+                    break;
+                default:
+                    step = "tick";
+                    Connect(audio.GetMute() == null, false);
+                    if (wantMuted) audio.RemuteEarlierMics();
+                    break;
+            }
+            steps.Add(step);
+            foreach (var m in mics) if (!m.Muted) liveSinceDeafen.Add(m);
+            for (int m = 0; m < mics.Length; m++)
+                if (!mayUnmute && before[m] && !mics[m].Muted) Fail($"{mics[m].Id} went live");
+        }
+
+        var atExit = mics.Select(m => m.Muted).ToArray();
+        var ownedAtExit = mics.Select(m => m.MutedByApp).ToArray();
+        audio.RestoreMutedMics();
+        steps.Add("exit");
+        for (int m = 0; m < mics.Length; m++)
+            if (atExit[m] && !mics[m].Muted && !ownedAtExit[m] && !(adopt && launchedMuted.Contains(mics[m])))
+                Fail($"exit undid someone else's mute of {mics[m].Id}");
+        audio.Dispose();
+        if (mics.Sum(m => m.OpenHandles) != 0) Fail("leaked handles");
+    }
+}

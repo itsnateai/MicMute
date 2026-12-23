@@ -472,10 +472,13 @@ internal sealed class TrayApp : Form
         string suffix = _deafened ? " [DEAFENED]" : "";
         string combined = modeName + suffix;
         _cachedTooltipMuted = "MicMute v" + Config.Version
-            + (_audio.UncontrolledNames == "" ? " \u2014 Mic: MUTED" : " \u2014 MUTED, but a mic may be live") + combined;
+            + (!_audio.MayBeLive ? " \u2014 Mic: MUTED" : " \u2014 MUTED, but a mic may be live") + combined;
         _cachedTooltipActive = "MicMute v" + Config.Version + " \u2014 Mic: Active" + combined;
         _tooltipDirty = false;
+        _tooltipSaysLive = _audio.MayBeLive;
     }
+
+    private bool _tooltipSaysLive;
 
     private void SyncTrayIcon()
     {
@@ -509,7 +512,7 @@ internal sealed class TrayApp : Form
 
     private void SetTrayIcon()
     {
-        if (_tooltipDirty)
+        if (_tooltipDirty || _tooltipSaysLive != _audio.MayBeLive)
             InvalidateTooltipCache();
 
         var icon = _muted ? _iconMuted : _iconActive;
@@ -530,8 +533,10 @@ internal sealed class TrayApp : Form
         if (_pttStickyUnmuted && !_muted) // deafen can mute it meanwhile
             _osdForm?.SetPinned("PTT \u2014 mic listening", isMuted: false);
         else if (_config.OsdWhileMuted && _muted && _audio.HasEndpoint)
-            _osdForm?.SetPinned(_audio.UncontrolledNames == "" ? "Mic Muted"
-                : "Mic Muted, except " + Shorten(_audio.UncontrolledNames), isMuted: true);
+            _osdForm?.SetPinned(
+                _audio.UncontrolledNames != "" ? "Mic Muted, except " + Shorten(_audio.UncontrolledNames)
+                : _audio.MayBeLive ? "Mic Muted, but one used earlier may be live"
+                : "Mic Muted", isMuted: true);
         else
             _osdForm?.SetPinned(null, isMuted: false);
     }
@@ -909,6 +914,8 @@ internal sealed class TrayApp : Form
                 bool alreadyWarned = _audio.EarlierMicLive;
                 if (!_audio.RemuteEarlierMics() && !alreadyWarned)
                     ShowLiveWarning("\u26a0 A mic you used earlier was unmuted and MicMute\ncouldn't mute it again. It may be live.");
+                if (_audio.EarlierMicLive != alreadyWarned)
+                    SyncTrayIcon(); // the tooltip and bubble say so for as long as it lasts
             }
             if (externalMuted != _muted)
             {
