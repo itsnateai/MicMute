@@ -43,6 +43,8 @@ A lightweight system tray utility that lets you mute and unmute your microphone 
 
 Grab **[MicMute.exe](https://github.com/itsnateai/MicMute/releases/latest)** from the latest release — single file, self-contained, no .NET runtime needed.
 
+**MicMute-small.exe** on the same page is the same app at under 1 MB, for PCs that already have the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) (x64). The in-app **Update** button replaces it with the full version. If you're not sure, take `MicMute.exe`.
+
 ### Option 2: WinGet (recommended)
 
 ```powershell

@@ -17,6 +17,7 @@ All notable changes to MicMute are documented here.
 
 ### Added
 - **All Microphones** in the Mic Source menu mutes every connected mic at once (#8).
+- **MicMute-small.exe**, a download of under 1 MB for PCs that already have the .NET 10 Desktop Runtime (#8). Updating in the app replaces it with the full version.
 - **Volume** for the sound feedback, including custom .wav files (#8).
 - **Keep the bubble on screen while muted**, in Settings (#8).
 
