@@ -18,9 +18,14 @@ internal sealed class AudioManager : IDisposable
     private const int PKEY_FriendlyName_pid = 14;
 
     // IAudioEndpointVolume vtable offsets (after IUnknown 0-2)
+    private const int VT_RegisterControlChangeNotify = 3;
+    private const int VT_UnregisterControlChangeNotify = 4;
     private const int VT_SetMute = 14;
     private const int VT_GetMute = 15;
     private const int S_FALSE = 1; // SetMute: it was already like that
+
+    // Sent along with every change we make, so MuteWatcher can tell ours from others'.
+    private static readonly Guid OurChange = new("5B0C4E0E-6E0B-4B43-9D3C-0F6C5B7A2D41");
 
     // IMMDeviceEnumerator vtable
     private const int VT_EnumAudioEndpoints = 3;
@@ -56,7 +61,8 @@ internal sealed class AudioManager : IDisposable
         public IMicHandle Mic;
         public bool IsTarget;
         public bool LastMuted;
-        public bool MutedByUs; // it was live when we muted it
+        /// <summary>It was live when we muted it, and nobody else has touched the mute since.</summary>
+        public bool MutedByUs { get => field && !Mic.ChangedByOther; set; }
         public bool WriteFailureLogged;
         public string Name => Mic.Name;
     }
@@ -455,6 +461,7 @@ internal sealed class AudioManager : IDisposable
         bool? active = session?.IsActive(ep.Id);
         if (active == true && session.OpenMic(ep.Id) is { } fresh)
         {
+            ep.MutedByUs = ep.MutedByUs; // the old handle may know that another app changed it
             ep.Mic.Dispose();
             ep.Mic = fresh;
         }
@@ -499,6 +506,7 @@ internal sealed class AudioManager : IDisposable
 
     private bool? Read(Endpoint ep)
     {
+        if (ep.Mic.ChangedByOther) _adopted.Remove(ep.Id);
         bool? muted = ep.Mic.GetMute();
         if (muted == null) return null;
         ep.LastMuted = muted.Value;
@@ -538,7 +546,7 @@ internal sealed class AudioManager : IDisposable
 
     // ── Windows Core Audio ───────────────────────────────────────────────
 
-    private sealed class CoreAudioMics : IMicSystem
+    internal sealed class CoreAudioMics : IMicSystem
     {
         public IMicSession Open()
         {
@@ -560,9 +568,57 @@ internal sealed class AudioManager : IDisposable
         }
     }
 
-    private sealed class CoreAudioMic(string name, nint pVolume) : IMicHandle
+    /// <summary>
+    /// Windows calls this, on one of its own threads, when a mic's mute or volume changes.
+    /// It only takes a note. It must never block, throw, or call back into Windows audio.
+    /// </summary>
+    [ComImport, Guid("657804FA-D6AD-4496-8A60-352752AF4F89"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IAudioEndpointVolumeCallback
     {
+        [PreserveSig] int OnNotify(nint pData);
+    }
+
+    private sealed class MuteWatcher(bool muted) : IAudioEndpointVolumeCallback
+    {
+        private bool _muted = muted;
+        public volatile bool ChangedByOther;
+
+        public int OnNotify(nint pData)
+        {
+            if (pData == 0) return 0;
+            // AUDIO_VOLUME_NOTIFICATION_DATA starts with the GUID, then the mute state.
+            bool now = Marshal.ReadInt32(pData, 16) != 0;
+            if (now == _muted) return 0; // only the volume changed
+            _muted = now;
+            ChangedByOther = Marshal.PtrToStructure<Guid>(pData) != OurChange;
+            return 0;
+        }
+    }
+
+    private sealed class CoreAudioMic : IMicHandle
+    {
+        private readonly string name;
+        private readonly nint pVolume;
+        private readonly MuteWatcher _watcher;
+        private readonly nint _pNotify; // 0 if Windows won't notify us; everything else still works
+
+        public CoreAudioMic(string name, nint pVolume)
+        {
+            this.name = name;
+            this.pVolume = pVolume;
+            _watcher = new MuteWatcher(GetMute() == true);
+            try
+            {
+                nint p = Marshal.GetComInterfaceForObject<MuteWatcher, IAudioEndpointVolumeCallback>(_watcher);
+                if (ComCall_Notify(pVolume, VT_RegisterControlChangeNotify, p) >= 0) _pNotify = p;
+                else Marshal.Release(p);
+            }
+            catch (Exception ex) { Log.Warn("Can't watch for mute changes: " + ex.Message); }
+        }
+
         public string Name => name;
+        public bool ChangedByOther => _watcher.ChangedByOther;
+        internal bool Watching => _pNotify != 0;
 
         public bool? GetMute()
         {
@@ -580,6 +636,7 @@ internal sealed class AudioManager : IDisposable
             {
                 int hr = ComCall_SetMute(pVolume, muted ? 1 : 0);
                 changed = hr >= 0 && hr != S_FALSE;
+                if (changed) _watcher.ChangedByOther = false; // the notification can come a moment later
                 return hr >= 0;
             }
             catch (Exception ex)
@@ -590,7 +647,16 @@ internal sealed class AudioManager : IDisposable
             }
         }
 
-        public void Dispose() => Marshal.Release(pVolume);
+        public void Dispose()
+        {
+            if (_pNotify != 0)
+            {
+                try { ComCall_Notify(pVolume, VT_UnregisterControlChangeNotify, _pNotify); }
+                catch (Exception ex) { Log.Warn("Unregister threw: " + ex.Message); }
+                Marshal.Release(_pNotify);
+            }
+            Marshal.Release(pVolume);
+        }
     }
 
     private static nint CreateEnumerator()
@@ -992,7 +1058,16 @@ internal sealed class AudioManager : IDisposable
         nint vtable = Marshal.ReadIntPtr(pAEV);
         nint fnPtr = Marshal.ReadIntPtr(vtable, VT_SetMute * nint.Size);
         var fn = Marshal.GetDelegateForFunctionPointer<SetMuteDelegate>(fnPtr);
-        return fn(pAEV, muted, 0);
+        return fn(pAEV, muted, in OurChange);
+    }
+
+    // RegisterControlChangeNotify and UnregisterControlChangeNotify
+    private static int ComCall_Notify(nint pAEV, int slot, nint pNotify)
+    {
+        nint vtable = Marshal.ReadIntPtr(pAEV);
+        nint fnPtr = Marshal.ReadIntPtr(vtable, slot * nint.Size);
+        var fn = Marshal.GetDelegateForFunctionPointer<ControlChangeNotifyDelegate>(fnPtr);
+        return fn(pAEV, pNotify);
     }
 
     // COM delegates
@@ -1018,7 +1093,10 @@ internal sealed class AudioManager : IDisposable
     private delegate int GetMuteDelegate(nint pThis, out int pbMute);
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
-    private delegate int SetMuteDelegate(nint pThis, int bMute, nint pguidEventContext);
+    private delegate int SetMuteDelegate(nint pThis, int bMute, in Guid pguidEventContext);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int ControlChangeNotifyDelegate(nint pThis, nint pNotify);
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int GetStateDelegate(nint pThis, out int pdwState);
@@ -1077,6 +1155,8 @@ internal interface IMicHandle : IDisposable
     /// <summary>True if Windows accepted the change, which doesn't prove it took effect.</summary>
     /// <param name="changed">False if Windows says it was already like that.</param>
     bool SetMute(bool muted, out bool changed);
+    /// <summary>Another app has changed the mute since we last did, as far as Windows told us.</summary>
+    bool ChangedByOther { get; }
 }
 
 internal sealed record AudioDevice(string Name, string Id);

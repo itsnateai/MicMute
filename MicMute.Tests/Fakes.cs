@@ -11,13 +11,26 @@ public static class TestRun
 internal sealed class FakeMic(string id)
 {
     public readonly string Id = id;
-    public bool Muted, Plugged = true;
+    public bool Plugged = true;
+    private bool _muted;
+    /// <summary>Setting this is another app doing it.</summary>
+    public bool Muted { get => _muted; set => Change(value, byApp: false); }
+    public bool SilentChanges; // Windows doesn't tell us about changes
+    public event Action<bool>? OnChange; // true if the app did it
+    public void Change(bool muted, bool byApp)
+    {
+        if (_muted == muted) return;
+        _muted = muted;
+        if (!SilentChanges) OnChange?.Invoke(byApp);
+    }
     public bool RefusesOpen, IgnoresMute, FailsRead, FailsReadAfterWrite;
     public bool AnotherAppMutesFirst; // in the moment before our next mute
     public bool MutedByApp; // who made the current mute
     public int OpenHandles, Generation, OpenedGeneration;
     /// <summary>Whether the app holds a working handle, so it can see changes others make.</summary>
     public bool Watched => Plugged && !FailsRead && OpenHandles > 0 && OpenedGeneration == Generation;
+    /// <summary>Whether it will find out that another app changed it.</summary>
+    public bool Notices => Watched || (!SilentChanges && Plugged && OpenHandles > 0 && OpenedGeneration == Generation);
     /// <summary>Like a restart of the Windows audio service.</summary>
     public void BreakOpenHandles() => Generation++;
 }
@@ -49,7 +62,9 @@ internal sealed class FakeWindows(params FakeMic[] mics) : IMicSystem, IMicSessi
         private readonly int _generation;
         private bool _disposed;
         private bool Dead => _generation != _mic.Generation || !_mic.Plugged;
-        public Handle(FakeMic mic) { _mic = mic; _generation = mic.OpenedGeneration = mic.Generation; mic.OpenHandles++; }
+        public Handle(FakeMic mic) { _mic = mic; _generation = mic.OpenedGeneration = mic.Generation; mic.OpenHandles++; mic.OnChange += Notify; }
+        public bool ChangedByOther { get; private set; }
+        private void Notify(bool byApp) { if (!Dead) ChangedByOther = !byApp; }
         public string Name => "Mic " + _mic.Id;
         public bool? GetMute()
         {
@@ -65,13 +80,13 @@ internal sealed class FakeWindows(params FakeMic[] mics) : IMicSystem, IMicSessi
             {
                 _mic.AnotherAppMutesFirst = false;
                 // While it can't be read, the app can't know it had gone live before this.
-                if (!_mic.Muted) { _mic.Muted = true; _mic.MutedByApp &= _mic.FailsRead; }
+                if (!_mic.Muted) { _mic.Muted = true; _mic.MutedByApp &= !_mic.Notices; }
             }
             if (!_mic.IgnoresMute)
             {
                 changed = _mic.Muted != muted;
                 if (changed) _mic.MutedByApp = muted;
-                _mic.Muted = muted;
+                _mic.Change(muted, byApp: true);
             }
             if (_mic.FailsReadAfterWrite) _mic.FailsRead = true;
             return true;
@@ -81,6 +96,7 @@ internal sealed class FakeWindows(params FakeMic[] mics) : IMicSystem, IMicSessi
             Assert.IsFalse(_disposed, "released twice");
             _disposed = true;
             _mic.OpenHandles--;
+            _mic.OnChange -= Notify;
         }
     }
 }

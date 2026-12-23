@@ -23,7 +23,8 @@ public class RandomisedMuteTests
     {
         var random = new Random(seed);
         var mics = new[] { new FakeMic("A"), new FakeMic("B"), new FakeMic("C") };
-        foreach (var mic in mics) mic.Muted = random.Next(4) == 0;
+        bool silent = random.Next(3) == 0;
+        foreach (var mic in mics) { mic.Muted = random.Next(4) == 0; mic.SilentChanges = silent; }
         // Sometimes the first mic only turns up later.
         if (random.Next(8) == 0) foreach (var mic in mics) mic.Plugged = false;
         var leftMuted = new HashSet<FakeMic>(); // taken to be from an earlier session
@@ -140,9 +141,16 @@ public class RandomisedMuteTests
                     step = "other app toggles " + mic.Id; mayUnmute = true;
                     mic.Muted = !mic.Muted;
                     // It can't know about a change made while it wasn't connected to the mic.
-                    if (mic.Watched) mic.MutedByApp = false;
+                    if (mic.Notices) mic.MutedByApp = false;
                     else unsure.Add(mic);
                     if (!mic.Muted) liveSinceDeafen.Add(mic);
+                    // Sometimes it's changed back before the next once-a-second look.
+                    if (mic.Notices && !mic.SilentChanges && random.Next(3) == 0)
+                    {
+                        step += " and back";
+                        mic.Muted = !mic.Muted;
+                        leftMuted.Remove(mic);
+                    }
                     audio.GetMute();
                     if (!mic.Muted && mic.Watched) leftMuted.Remove(mic); // it saw that
                     break;

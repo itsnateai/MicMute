@@ -333,6 +333,31 @@ public class AudioManagerTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void AnUnmuteAndMuteByAnotherAppBetweenTwoLooksIsNotOurs(bool unreadable)
+    {
+        _audio.Connect("");
+        _audio.BeginDeafen();
+        _audio.SetMute(true);
+        _a.FailsRead = unreadable;
+        _a.Muted = false; // another app
+        _a.Muted = true;
+        _audio.GetMute();
+        _a.FailsRead = false;
+        _audio.EndDeafen();
+        Assert.IsTrue(_a.Muted, "undeafen undid it");
+        _audio.RestoreMutedMics();
+        Assert.IsTrue(_a.Muted, "exit undid it");
+
+        // Once we have unmuted and muted it ourselves, it's ours again.
+        _audio.SetMute(false);
+        _audio.SetMute(true);
+        _audio.RestoreMutedMics();
+        Assert.IsFalse(_a.Muted);
+    }
+
+    [TestMethod]
     [DataRow(true, false)]
     [DataRow(false, true)]
     public void MutedAtLaunchIsUndoneOnExitOnlyIfAdopted(bool adopt, bool mutedAfterExit)
