@@ -128,6 +128,7 @@ internal sealed class TrayApp : Form
             bool? currentMute = _audio.GetMute();
             _muted = currentMute ?? false;
             ApplyStartupMutePreference();
+            RecordMutes();
         }
         else
         {
@@ -574,7 +575,7 @@ internal sealed class TrayApp : Form
         if (link == MicLink.Unchanged && !reopen)
         {
             RetryMute();
-            if (!wantMuted) _audio.BringBackMics();
+            if (!wantMuted) BringBackMics();
             return link;
         }
 
@@ -591,7 +592,8 @@ internal sealed class TrayApp : Form
         if (ptt || wantMuted)
             _audio.SetMute(wantMuted);
         else
-            _audio.BringBackMics();
+            BringBackMics();
+        RecordMutes();
         _muted = _audio.GetMute() ?? false; // never claim a mute we can't confirm
         _micSearchTicks = 0;
         _muteOnReconnect = false;
@@ -603,6 +605,30 @@ internal sealed class TrayApp : Form
         else if (announce && link == MicLink.Changed)
             AnnounceMic(hadMic);
         return link;
+    }
+
+    // Finish an undeafen for a mic that was away. It can need a moment after it's plugged in.
+    private void BringBackMics()
+    {
+        if (_audio.BringBackMics()) _bringBackFails = 0;
+        else if (++_bringBackFails == 3)
+            ShowTimedTooltip("Couldn't unmute a mic that was muted by deafen.\nMicMute will keep trying.", 5000);
+    }
+
+    private int _bringBackFails;
+
+    /// <summary>
+    /// Note which mics are muted because of us, for the next session. Call after anything
+    /// that mutes, because a crash or a shutdown can come right after it.
+    /// </summary>
+    private void RecordMutes(bool closing = false)
+    {
+        // Push-to-talk mutes and unmutes all the time. The mics it holds open count as
+        // muted, so that it doesn't write to disk on every key press.
+        var ids = !closing && _config.Mode == "push-to-talk"
+            ? _audio.MutedByUs.Union(_audio.LiveMics) : _audio.MutedByUs;
+        if (closing) _muteRecord.SaveNow(ids);
+        else _muteRecord.Save(ids);
     }
 
     // A mute that didn't take is tried again every second until it does.
@@ -760,6 +786,7 @@ internal sealed class TrayApp : Form
         _muted = newState;
         RememberMute();
         SyncTrayIcon();
+        RecordMutes();
         ShowOsd();
         PlayFeedback();
         if (_muted) WarnUncontrolled();
@@ -779,7 +806,9 @@ internal sealed class TrayApp : Form
 
         // Always write, even if we think it's already there: our copy can be stale.
         bool changed = _muted != muted;
-        if (!_audio.SetMute(muted))
+        bool ok = _audio.SetMute(muted);
+        RecordMutes();
+        if (!ok)
         {
             _muted = _audio.GetMute() ?? false;
             SyncTrayIcon();
@@ -1016,8 +1045,6 @@ internal sealed class TrayApp : Form
                 _muteLockFightBackTooltipShown = false;
             }
 
-            _muteRecord.Save(_audio.MutedByUs, keepOld: _config.Mode == "push-to-talk");
-
             // A3-F16: reset consecutive failure counter on any successful tick.
             _syncConsecutiveFails = 0;
             _syncFailTooltipShown = false;
@@ -1041,6 +1068,7 @@ internal sealed class TrayApp : Form
                     5000);
             }
         }
+        finally { RecordMutes(); }
     }
 
     // ── Hotkey Registration ──────────────────────────────────────────────
@@ -2088,7 +2116,7 @@ internal sealed class TrayApp : Form
         }
 
         _audio.RestoreMutedMics();
-        _muteRecord.Save(_audio.MutedByUs);
+        RecordMutes(closing: true);
 
         Application.Exit();
     }
@@ -2147,6 +2175,7 @@ internal sealed class TrayApp : Form
             try { DisposeIcons(); } catch { }
 
             // Dispose audio
+            try { RecordMutes(closing: true); } catch { } // still muted if we didn't come through ExitApplication
             try { _audio?.Dispose(); } catch { }
 
             // Dispose dialogs

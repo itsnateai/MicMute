@@ -359,6 +359,36 @@ public class TrayAppTests
     });
 
     [TestMethod]
+    [DataRow("")]
+    [DataRow("DeviceId=*")]
+    public void AHeadsetUnpluggedJustBeforeUndeafenComesBackLive(string ini) => Run(ini, app =>
+    {
+        app.Deafen();
+        _a.Plugged = false;
+        _a.BreakOpenHandles();
+        app.Deafen(); // before the next tick has noticed
+        app.Windows.Default = app.Windows.Calls = "B";
+        app.Tick(2);
+        PlugIn(app, _a, asDefault: true);
+        Assert.IsFalse(_a.Muted || _b.Muted || app.IconMuted);
+    });
+
+    [TestMethod]
+    public void AHeadsetThatWontUnmuteAtFirstIsTriedAgain() => Run("", app =>
+    {
+        app.Deafen();
+        Unplug(app, _a, "B");
+        app.Deafen();
+        _a.IgnoresMute = true;
+        PlugIn(app, _a, asDefault: false);
+        app.Tick(4);
+        StringAssert.Contains(app.Bubble, "Couldn't unmute");
+        _a.IgnoresMute = false;
+        app.Tick();
+        Assert.IsFalse(_a.Muted);
+    });
+
+    [TestMethod]
     public void DeafeningAgainWhileTheHeadsetIsAwayStillRemembersIt() => Run("", app =>
     {
         app.Deafen();
@@ -808,6 +838,34 @@ public class TrayAppTests
             Assert.IsFalse(File.Exists(_record), "written again");
             app.Exit();
             Assert.AreEqual("", File.ReadAllText(_record));
+        });
+    }
+
+    [TestMethod]
+    public void AMuteJustBeforeACrashIsRemembered()
+    {
+        Run("", app => { app.Tick(); app.Exit(); }); // so there is a record
+        Run("", app =>
+        {
+            app.Press();
+            Assert.AreEqual("A", File.ReadAllText(_record), "saved at once");
+        });
+        Run("", app => app.Exit());
+        Assert.IsFalse(_a.Muted);
+    }
+
+    [TestMethod]
+    public void PushToTalkForgetsAMicTheUserSwitchedAwayFromWhileItWasLive()
+    {
+        Run("Mode=push-to-talk", app =>
+        {
+            app.Tick();
+            app.LeftClick(); // held open
+            app.Tick();
+            app.Pick("B");
+            app.Tick();
+            Assert.IsFalse(_a.Muted);
+            Assert.AreEqual("B", File.ReadAllText(_record));
         });
     }
 
