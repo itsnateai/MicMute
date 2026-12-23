@@ -729,6 +729,8 @@ internal sealed class TrayApp : Form
         }
 
         bool newState = stillTryingToMute || !current.Value;
+        if (newState)
+            _audio.KeepMutedAfterDeafen(); // before the write, which can fail and be retried
         if (!_audio.SetMute(newState))
         {
             _muted = _audio.GetMute() ?? false;
@@ -741,8 +743,6 @@ internal sealed class TrayApp : Form
         }
 
         _muted = newState;
-        if (_muted)
-            _audio.KeepMutedAfterDeafen();
         RememberMute();
         SyncTrayIcon();
         ShowOsd();
