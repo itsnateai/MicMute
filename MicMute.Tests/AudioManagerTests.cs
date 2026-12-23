@@ -183,6 +183,17 @@ public class AudioManagerTests
     }
 
     [TestMethod]
+    public void UndeafenRestoresTheMicInUseIfItsHandleJustDied()
+    {
+        _audio.Connect("");
+        _audio.BeginDeafen();
+        _audio.SetMute(true);
+        _a.BreakOpenHandles();
+        Assert.IsTrue(_audio.EndDeafen());
+        Assert.IsFalse(_a.Muted);
+    }
+
+    [TestMethod]
     public void UndeafenLeavesAMuteThatAnotherAppMadeMeanwhile()
     {
         _audio.Connect("");

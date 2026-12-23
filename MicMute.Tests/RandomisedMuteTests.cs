@@ -39,6 +39,10 @@ public class RandomisedMuteTests
         // Couldn't be read, or was changed unseen, so MicMute may rightly not know whose mute it is.
         var unsure = new HashSet<FakeMic>();
         bool askedToMute = false;
+        // Left muted by an undeafen because they were away. May, or must, go live on return.
+        var mayReturn = new HashSet<FakeMic>();
+        var mustReturn = new HashSet<FakeMic>();
+        void ForgetReturning() { mayReturn.Clear(); mustReturn.Clear(); }
 
         void Fail(string why) => Assert.Fail($"seed {seed}: {why}\n{string.Join("\n", steps)}\n" +
             string.Join(" ", mics.Select(m => $"{m.Id}:{(m.Muted ? "muted" : "LIVE")}")));
@@ -58,8 +62,10 @@ public class RandomisedMuteTests
             }
             if (link == MicLink.None) { audio.Release(); if (deafened) { audio.ForgetDeafen(); deafened = false; } wantMuted = had && want; return; }
             askedToMute |= want && !deafened;
+            if (want) ForgetReturning();
             if (link == MicLink.Changed || reopen) { if (want) audio.SetMute(true); }
             else if (audio.MutePending) audio.SetMute(true);
+            if (!want) audio.BringBackMics();
             wantMuted = audio.GetMute() ?? false;
         }
 
@@ -72,9 +78,13 @@ public class RandomisedMuteTests
             for (int m = 0; m < mics.Length; m++)
             {
                 bool inUse = audio.TargetNames.Split(" + ").Contains("Mic " + mics[m].Id) || audio.GetMute() == false;
-                if (inUse && mics[m].Muted && owned[m] && liveAtDeafen.Contains(mics[m]) && mics[m].Watched
-                    && !mics[m].IgnoresMute && !unsure.Contains(mics[m]) && !mutedByHand)
-                { steps.Add(step); Fail($"undeafen left {mics[m].Id} muted"); }
+                if (audio.GetMute() == false && mics[m].Muted && !mutedByHand && liveSinceDeafen.Contains(mics[m])) mayReturn.Add(mics[m]);
+                if (inUse && mics[m].Muted && owned[m] && liveAtDeafen.Contains(mics[m])
+                    && !mics[m].IgnoresMute && !unsure.Contains(mics[m]) && !mutedByHand && !windows.CannotTellIfActive)
+                {
+                    if (mics[m].Plugged) { steps.Add(step); Fail($"undeafen left {mics[m].Id} muted"); }
+                    if (audio.GetMute() == false) mustReturn.Add(mics[m]);
+                }
                 if (!before[m] || mics[m].Muted) continue;
                 steps.Add(step);
                 if (mutedByHand) Fail($"undeafen opened {mics[m].Id}, but the user was muted");
@@ -97,6 +107,7 @@ public class RandomisedMuteTests
                 case 0 or 1:
                     step = "mute";
                     askedToMute = true;
+                    ForgetReturning();
                     if (deafened) { audio.KeepMutedAfterDeafen(); mutedByHand = true; }
                     bool ok = audio.SetMute(true);
                     wantMuted = audio.GetMute() ?? false;
@@ -112,6 +123,9 @@ public class RandomisedMuteTests
                     mutedByHand = audio.MutePending || audio.GetMute() == true;
                     liveSinceDeafen = mics.Where(m => !m.Muted).ToHashSet();
                     liveAtDeafen = mics.Where(m => !m.Muted && m.Watched).ToHashSet();
+                    liveSinceDeafen.UnionWith(mayReturn);
+                    liveAtDeafen.UnionWith(mustReturn);
+                    ForgetReturning();
                     audio.BeginDeafen();
                     deafened = true;
                     if (audio.SetMute(true)) { wantMuted = true; break; }
@@ -151,6 +165,7 @@ public class RandomisedMuteTests
                     break;
                 case 10:
                     mic.IgnoresMute = !mic.IgnoresMute;
+                    mustReturn.Remove(mic);
                     step = $"{mic.Id} ignores mute={mic.IgnoresMute}";
                     break;
                 case 11:
@@ -175,12 +190,19 @@ public class RandomisedMuteTests
                     step = "tick";
                     Connect(audio.GetMute() == null, false);
                     if (wantMuted) audio.RemuteEarlierMics();
+                    mustReturn.RemoveWhere(m => !m.Muted || unsure.Contains(m) || windows.CannotTellIfActive);
+                    if (!wantMuted && !deafened && mustReturn.FirstOrDefault(m => m.Plugged) is { } stuck)
+                    { steps.Add(step); Fail($"{stuck.Id} came back but stayed muted"); }
                     break;
             }
             steps.Add(step);
             foreach (var m in mics) if (!m.Muted) liveSinceDeafen.Add(m);
             for (int m = 0; m < mics.Length; m++)
-                if (!mayUnmute && before[m] && !mics[m].Muted) Fail($"{mics[m].Id} went live");
+                if (!mayUnmute && before[m] && !mics[m].Muted)
+                {
+                    if (!mayReturn.Remove(mics[m])) Fail($"{mics[m].Id} went live");
+                    if (!owned[m]) Fail($"coming back undid someone else's mute of {mics[m].Id}");
+                }
         }
 
         var atExit = mics.Select(m => m.Muted).ToArray();
