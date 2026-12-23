@@ -40,11 +40,21 @@ jobs:
         shell: bash
         run: cp bin/Release/net10.0-windows/win-x64/publish/MicMute.exe MicMute.exe
 
+      # Extra download for PCs that already have the .NET Desktop Runtime. The
+      # updater and WinGet only use MicMute.exe, so an in-app update replaces it.
+      - name: Build small (needs .NET installed)
+        shell: bash
+        run: |
+          dotnet publish MicMute.csproj -c Release --self-contained false -r win-x64 -p:PublishSingleFile=true -o small
+          cp small/MicMute.exe MicMute-small.exe
+
       - name: Generate SHA256SUMS
         shell: pwsh
         run: |
-          $hash = (Get-FileHash MicMute.exe -Algorithm SHA256).Hash.ToLower()
-          Set-Content -Path SHA256SUMS -Value "$hash  MicMute.exe" -Encoding ASCII
+          $lines = foreach ($f in 'MicMute.exe', 'MicMute-small.exe') {
+            "$((Get-FileHash $f -Algorithm SHA256).Hash.ToLower())  $f"
+          }
+          Set-Content -Path SHA256SUMS -Value $lines -Encoding ASCII
 
       - name: Extract release notes from CHANGELOG
         shell: pwsh
@@ -77,6 +87,7 @@ jobs:
           generate_release_notes: true
           files: |
             MicMute.exe
+            MicMute-small.exe
             SHA256SUMS
 
       # Post-publish verification — softprops/action-gh-release reports
