@@ -71,7 +71,6 @@ internal sealed class AudioManager : IDisposable
 
     // While deafened: every mic we touched, and whether it was live beforehand.
     private Dictionary<string, bool> _liveBeforeDeafen;
-    private bool _pendingBeforeDeafen;
     private bool _stayMutedAfterDeafen; // the user wants to be muted, deafened or not
 
     private bool _connectedBefore;
@@ -297,14 +296,14 @@ internal sealed class AudioManager : IDisposable
     /// <summary>Remember which mics are live, so undeafen can put each one back.</summary>
     public void BeginDeafen()
     {
-        _pendingBeforeDeafen = MutePending;
         _stayMutedAfterDeafen = MutePending || GetMute() == true;
         _liveBeforeDeafen = _endpoints.ToDictionary(e => e.Id, e => Read(e) == false && !_stayMutedAfterDeafen);
     }
 
     /// <summary>
     /// Unmute the mics that were live before deafening. One that was muted then, or
-    /// was already muted when it came into use later, stays muted.
+    /// was already muted when it came into use later, stays muted. A mute that is
+    /// still failing is only retried if the user wanted it apart from the deafen.
     /// </summary>
     public bool EndDeafen()
     {
@@ -315,13 +314,6 @@ internal sealed class AudioManager : IDisposable
         _liveBeforeDeafen = null;
         MutePending &= _stayMutedAfterDeafen;
         return ok;
-    }
-
-    /// <summary>Deafen didn't work: undo it, but keep an earlier mute request going.</summary>
-    public void AbortDeafen()
-    {
-        EndDeafen();
-        MutePending = _pendingBeforeDeafen;
     }
 
     /// <summary>The user is muting by hand while deafened, so undeafen must not undo it.</summary>
