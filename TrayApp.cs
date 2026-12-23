@@ -1414,7 +1414,7 @@ internal sealed class TrayApp : Form
 
             if (!SetMuteState(true))
             {
-                _audio.AbortDeafen();
+                _audio.EndDeafen(); // undo whatever part of it worked
                 _muted = _audio.GetMute() ?? false;
                 SyncTrayIcon();
                 Log.Error("Deafen aborted: mic mute failed — NOT muting speakers, NOT setting deafen flag");

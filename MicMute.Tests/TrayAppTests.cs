@@ -223,6 +223,21 @@ public class TrayAppTests
     });
 
     [TestMethod]
+    public void AnAbortedDeafenWhileMutedStillRetriesAnEarlierMic() => Run("", app =>
+    {
+        app.Press();
+        app.Windows.Default = app.Windows.Calls = "B";
+        app.Tick();
+        _a.Muted = false; // another app opens the earlier mic, and it won't mute
+        _a.IgnoresMute = true;
+        app.Deafen();
+        Assert.IsFalse(app.Windows.SpeakersMuted);
+        _a.IgnoresMute = false;
+        app.Tick();
+        Assert.IsTrue(_a.Muted && _b.Muted && app.IconMuted);
+    });
+
+    [TestMethod]
     public void AnAbortedDeafenUndoesTheMicsItDidMute() => Run("DeviceId=*", app =>
     {
         _b.IgnoresMute = true;
