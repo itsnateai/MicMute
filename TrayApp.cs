@@ -638,9 +638,9 @@ internal sealed class TrayApp : Form
         // Until a mic is found we don't know what an older version left muted.
         if (!_muteRecord.Exists && !_audio.HasConnected) return;
 
-        // Push-to-talk mutes and unmutes all the time. The mics it holds open count as
-        // muted, so that it doesn't write to disk on every key press.
-        var ids = !closing && _config.Mode == "push-to-talk"
+        // Push-to-talk mutes and unmutes all the time. A mic that is live while the key is
+        // down counts as muted, so that it doesn't write to disk on every key press.
+        var ids = !closing && _config.Mode == "push-to-talk" && !_pttStickyUnmuted
             ? _audio.MutedByUs.Union(_audio.LiveMics) : _audio.MutedByUs;
         if (closing) _muteRecord.SaveNow(ids);
         else _muteRecord.Save(ids);
