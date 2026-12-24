@@ -24,7 +24,7 @@ public class RandomisedMuteTests
         var random = new Random(seed);
         var mics = new[] { new FakeMic("A"), new FakeMic("B"), new FakeMic("C") };
         bool silent = random.Next(3) == 0;
-        foreach (var mic in mics) { mic.Muted = random.Next(4) == 0; mic.SilentChanges = silent; }
+        foreach (var mic in mics) { mic.Muted = random.Next(4) == 0; mic.SilentChanges = silent; mic.DiesWhenUnplugged = random.Next(2) == 0; }
         // Sometimes the first mic only turns up later.
         if (random.Next(8) == 0) foreach (var mic in mics) mic.Plugged = false;
         var leftMuted = new HashSet<FakeMic>(); // taken to be from an earlier session
@@ -141,6 +141,8 @@ public class RandomisedMuteTests
                     break;
                 case 5 when deafened:
                     step = "undeafen"; mayUnmute = true;
+                    Connect(audio.GetMute() == null, false); // like the app, make sure it's the right mic
+                    if (!deafened) break;
                     Undeafen(step, before, owned);
                     break;
                 case 6:
@@ -173,7 +175,6 @@ public class RandomisedMuteTests
                     break;
                 case 9:
                     mic.Plugged = !mic.Plugged;
-                    if (!mic.Plugged) mic.Generation++;
                     // Windows usually moves to another mic by itself.
                     if (!mic.Plugged && random.Next(4) != 0 && mics.FirstOrDefault(m => m.Plugged) is { } standIn)
                     {

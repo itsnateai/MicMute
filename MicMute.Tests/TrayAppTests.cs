@@ -13,6 +13,11 @@ namespace MicMute.Tests;
 [DoNotParallelize]
 public class TrayAppTests
 {
+    protected virtual bool HandlesDieWhenUnplugged => false;
+
+    [TestInitialize]
+    public void SetUpMics() => _a.DiesWhenUnplugged = _b.DiesWhenUnplugged = HandlesDieWhenUnplugged;
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern nint CreateDesktop(string name, nint device, nint devmode, int flags, uint access, nint security);
     [DllImport("user32.dll", SetLastError = true)]
@@ -247,7 +252,6 @@ public class TrayAppTests
     {
         app.Deafen();
         _a.Plugged = false;
-        _a.BreakOpenHandles();
         app.Windows.Default = app.Windows.Calls = "B";
         app.Tick(3);
         Assert.IsTrue(_b.Muted && app.IconMuted);
@@ -267,7 +271,6 @@ public class TrayAppTests
         {
             app.Deafen();
             _a.Plugged = false;
-            _a.BreakOpenHandles();
             app.Tick(3);
             _a.Plugged = true;
             app.Tick();
@@ -280,7 +283,6 @@ public class TrayAppTests
     private void Unplug(App app, FakeMic mic, string newDefault)
     {
         mic.Plugged = false;
-        mic.BreakOpenHandles();
         app.Windows.Default = app.Windows.Calls = newDefault;
         app.Tick();
     }
@@ -370,15 +372,53 @@ public class TrayAppTests
     });
 
     [TestMethod]
+    [DataRow("DeviceId=A")]
+    [DataRow("DeviceId=*")]
+    [DataRow("DeviceId=A;MuteLock=1")]
+    public void EverythingWorksWhileALiveHeadsetIsUnplugged(string ini) => Run(ini, app =>
+    {
+        Unplug(app, _a, "B");
+        for (int i = 0; i < 2; i++)
+        {
+            app.Deafen();
+            StringAssert.StartsWith(app.Bubble, "DEAFENED");
+            Assert.IsTrue(_b.Muted && app.IconMuted && app.Windows.SpeakersMuted);
+            app.Tick(4);
+            Assert.IsFalse(app.Tooltip.Contains("may be live") || app.Bubble.Contains("may be live"), app.Bubble);
+            app.Deafen();
+            StringAssert.Contains(app.Bubble, "restored");
+            Assert.IsFalse(_b.Muted || app.IconMuted || app.Windows.SpeakersMuted);
+            app.Press();
+            app.Tick(4);
+            Assert.IsTrue(_b.Muted && app.IconMuted);
+            Assert.IsFalse(app.Tooltip.Contains("may be live") || app.Bubble.Contains("may be live"), app.Bubble);
+            app.Press();
+            Assert.IsFalse(_b.Muted || app.IconMuted);
+        }
+    });
+
+    [TestMethod]
+    public void NothingIsReportedAsFailedWhileADeafenedHeadsetIsAway() => Run("DeviceId=A", app =>
+    {
+        app.Deafen();
+        Unplug(app, _a, "B");
+        app.Deafen();
+        StringAssert.Contains(app.Bubble, "restored");
+        app.Tick(5);
+        Assert.IsFalse(app.Bubble.Contains("Couldn't"), app.Bubble);
+        PlugIn(app, _a, asDefault: false);
+        Assert.IsFalse(_a.Muted || _b.Muted || app.IconMuted);
+    });
+
+    [TestMethod]
     [DataRow("")]
     [DataRow("DeviceId=*")]
     public void AHeadsetUnpluggedJustBeforeUndeafenComesBackLive(string ini) => Run(ini, app =>
     {
         app.Deafen();
         _a.Plugged = false;
-        _a.BreakOpenHandles();
-        app.Deafen(); // before the next tick has noticed
         app.Windows.Default = app.Windows.Calls = "B";
+        app.Deafen(); // before the next tick has noticed
         app.Tick(2);
         PlugIn(app, _a, asDefault: true);
         Assert.IsFalse(_a.Muted || _b.Muted || app.IconMuted);
@@ -411,6 +451,23 @@ public class TrayAppTests
     }
 
     [TestMethod]
+    public void AHeadsetPluggedInAsTheMainMicStaysMutedIfTheIconSaidMuted() => Run("", app =>
+    {
+        app.Deafen();
+        Unplug(app, _a, "B");
+        app.Deafen();
+        _b.Muted = true; // another app
+        app.Tick();
+        app.Deafen();
+        PlugIn(app, _a, asDefault: true);
+        app.Deafen();
+        app.Tick(2);
+        Assert.IsTrue(_a.Muted && app.IconMuted);
+        app.Press();
+        Assert.IsFalse(_a.Muted || app.IconMuted);
+    });
+
+    [TestMethod]
     public void MuteLockDoesNotUndoAHeadsetComingBackLate() => Run("MuteLock=1", app =>
     {
         app.Deafen();
@@ -432,7 +489,6 @@ public class TrayAppTests
         app.Tick();
         app.Deafen();
         _a.Plugged = false; // still named as the default, so it can't be opened
-        _a.BreakOpenHandles();
         app.Tick();
         app.Deafen(); // within a second of that
         PlugIn(app, _a, asDefault: false);
@@ -1048,4 +1104,12 @@ public class TrayAppTests
             Assert.IsFalse(_a.Muted);
         });
     }
+}
+
+/// <summary>The same tests with mics whose open handles don't survive being unplugged.</summary>
+[TestClass]
+[DoNotParallelize]
+public class TrayAppTestsWithHandlesThatDie : TrayAppTests
+{
+    protected override bool HandlesDieWhenUnplugged => true;
 }

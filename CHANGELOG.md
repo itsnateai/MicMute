@@ -7,6 +7,7 @@ All notable changes to MicMute are documented here.
 ## [2.4.2] - Unreleased
 
 ### Fixed
+- **Deafen and mute work while a headset is unplugged.** If it was live when you unplugged it, MicMute kept trying to mute it, cancelled the deafen, and warned that a mic may be live.
 - **Undeafen brings your headset mic back if it dropped out while you were deafened.** It stayed muted when it reconnected if another mic was plugged in. The same goes for switching to another mic while deafened, and for a headset that is still unplugged when you undeafen: it comes back live when you plug it in, unless MicMute shows muted at that moment.
 - **Exit and undeafen no longer undo a mute that another app made.** MicMute worked out whose mute it was by looking once a second. Windows now tells it, and it keeps an eye on a mic you switched away from until its mute is undone.
 - **MicMute remembers which mics it muted if it is closed by a shutdown or a crash.** Before, it guessed, and exit could unmute a mic you had muted on purpose. The list is kept in `%LOCALAPPDATA%\MicMute\muted-mics.txt`.

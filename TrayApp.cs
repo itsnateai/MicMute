@@ -1503,6 +1503,10 @@ internal sealed class TrayApp : Form
         }
         else
         {
+            // First move off a mic that was unplugged a moment ago.
+            RefreshMic();
+            if (!_deafened) return; // no mic left, which ends the deafen
+
             // Exit deafen — best-effort. If mic-unmute fails the user still
             // wants speakers restored, and they'll see a warning about the mic.
             // Each mic goes back to how it was. Push-to-talk is only live while the
