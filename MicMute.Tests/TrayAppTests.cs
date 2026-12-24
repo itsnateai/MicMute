@@ -35,6 +35,11 @@ public class TrayAppTests
         public void Deafen() => Call("ToggleDeafen");
         public void Tick(int times = 1) { for (int i = 0; i < times; i++) Call("OnSyncTick", null, EventArgs.Empty); }
         public void LeftClick() => Call("HandleUserToggleClick");
+        public void Talk(bool keyDown)
+        {
+            typeof(TrayApp).GetField("_pttUniversalDown", Any)!.SetValue(app, keyDown);
+            Call("SetMuteState", !keyDown, true);
+        }
         public void Reinit() => Call("ReinitMic");
         public void Pick(string id) => Call("SelectDevice", id);
         public void Exit() => Call("ExitApplication");
@@ -378,6 +383,32 @@ public class TrayAppTests
         PlugIn(app, _a, asDefault: true);
         Assert.IsFalse(_a.Muted || _b.Muted || app.IconMuted);
     });
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void AHeadsetWaitsWhileTheMicStandingInIsMuted(bool deafenTwice)
+    {
+        _b.Muted = !deafenTwice; // on purpose, in Windows
+        Run("", app =>
+        {
+            app.Deafen();
+            Unplug(app, _a, "B");
+            app.Deafen();
+            if (deafenTwice)
+            {
+                _b.Muted = true;
+                app.Tick();
+                app.Deafen();
+                app.Deafen();
+            }
+            PlugIn(app, _a, asDefault: false);
+            Assert.IsTrue(_a.Muted && _b.Muted && app.IconMuted, "never live behind a muted icon");
+            _b.Muted = false;
+            app.Tick(2);
+            Assert.IsFalse(_a.Muted || app.IconMuted);
+        });
+    }
 
     [TestMethod]
     public void MuteLockDoesNotUndoAHeadsetComingBackLate() => Run("MuteLock=1", app =>
@@ -869,7 +900,7 @@ public class TrayAppTests
             app.Tick();
             Assert.AreEqual("A", File.ReadAllText(_record));
             File.Delete(_record);
-            for (int i = 0; i < 4; i++) { app.LeftClick(); app.Tick(); }
+            for (int i = 0; i < 4; i++) { app.Talk(true); app.Tick(); app.Talk(false); app.Tick(); }
             Assert.IsFalse(File.Exists(_record), "written again");
             app.Exit();
             Assert.AreEqual("", File.ReadAllText(_record));
@@ -900,8 +931,29 @@ public class TrayAppTests
             app.Pick("B");
             app.Tick();
             Assert.IsFalse(_a.Muted);
+            Assert.AreEqual("", File.ReadAllText(_record));
+            app.LeftClick();
+            app.Tick();
             Assert.AreEqual("B", File.ReadAllText(_record));
         });
+    }
+
+    [TestMethod]
+    public void AMicHeldOpenInPushToTalkIsNotClaimedAfterACrash()
+    {
+        string atTheCrash = "";
+        Run("Mode=push-to-talk", app =>
+        {
+            app.Tick();
+            app.LeftClick();
+            app.Tick();
+            atTheCrash = File.ReadAllText(_record);
+        });
+        File.WriteAllText(_record, atTheCrash); // a real crash doesn't get to save on the way out
+        Assert.IsFalse(_a.Muted);
+        _a.Muted = true; // the user, in Windows
+        Run("", app => { app.Tick(); app.Exit(); });
+        Assert.IsTrue(_a.Muted);
     }
 
     [TestMethod]

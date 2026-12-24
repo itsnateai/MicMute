@@ -43,6 +43,7 @@ public class RandomisedMuteTests
         // Left muted by an undeafen because they were away. May, or must, go live on return.
         var mayReturn = new HashSet<FakeMic>();
         var mustReturn = new HashSet<FakeMic>();
+        var alreadyWaiting = new HashSet<FakeMic>(); // when the current deafen began
         void ForgetReturning() { mayReturn.Clear(); mustReturn.Clear(); }
 
         void Fail(string why) => Assert.Fail($"seed {seed}: {why}\n{string.Join("\n", steps)}\n" +
@@ -81,7 +82,7 @@ public class RandomisedMuteTests
             for (int m = 0; m < mics.Length; m++)
             {
                 bool inUse = audio.TargetNames.Split(" + ").Contains("Mic " + mics[m].Id) || audio.GetMute() == false;
-                if (audio.GetMute() != true && mics[m].Muted && !mutedByHand && liveSinceDeafen.Contains(mics[m])) mayReturn.Add(mics[m]);
+                if (mics[m].Muted && (alreadyWaiting.Contains(mics[m]) || (!mutedByHand && liveSinceDeafen.Contains(mics[m])))) mayReturn.Add(mics[m]);
                 if (inUse && mics[m].Muted && owned[m] && liveAtDeafen.Contains(mics[m])
                     && !mics[m].IgnoresMute && !unsure.Contains(mics[m]) && !mutedByHand && !windows.CannotTellIfActive)
                 {
@@ -90,7 +91,7 @@ public class RandomisedMuteTests
                 }
                 if (!before[m] || mics[m].Muted) continue;
                 steps.Add(step);
-                if (mutedByHand) Fail($"undeafen opened {mics[m].Id}, but the user was muted");
+                if (mutedByHand && !alreadyWaiting.Contains(mics[m])) Fail($"undeafen opened {mics[m].Id}, but the user was muted");
                 if (!liveSinceDeafen.Contains(mics[m])) Fail($"undeafen opened {mics[m].Id}, which was muted before");
                 if (!owned[m]) Fail($"undeafen undid someone else's mute of {mics[m].Id}");
                 steps.RemoveAt(steps.Count - 1);
@@ -111,7 +112,7 @@ public class RandomisedMuteTests
                     step = "mute";
                     askedToMute = true;
                     ForgetReturning();
-                    if (deafened) { audio.KeepMutedAfterDeafen(); mutedByHand = true; }
+                    if (deafened) { audio.KeepMutedAfterDeafen(); mutedByHand = true; alreadyWaiting.Clear(); }
                     bool ok = audio.SetMute(true);
                     wantMuted = audio.GetMute() ?? false;
                     if (ok && audio.GetMute() == false) { steps.Add(step); Fail("said it was muted"); }
@@ -127,6 +128,7 @@ public class RandomisedMuteTests
                     liveSinceDeafen = mics.Where(m => !m.Muted).ToHashSet();
                     liveAtDeafen = mics.Where(m => !m.Muted && m.Watched).ToHashSet();
                     liveSinceDeafen.UnionWith(mayReturn);
+                    alreadyWaiting = mayReturn.ToHashSet();
                     liveAtDeafen.UnionWith(mustReturn);
                     ForgetReturning();
                     audio.BeginDeafen();

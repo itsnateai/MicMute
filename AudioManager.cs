@@ -93,6 +93,9 @@ internal sealed class AudioManager : IDisposable
     // Mics that undeafen should have unmuted but couldn't reach. Done when they return.
     private readonly HashSet<string> _bringBack = new();
 
+    // The ones that were already waiting when this deafen began.
+    private readonly HashSet<string> _alreadyWaiting = new();
+
     // Mics the user switched away from. We only undo our mute there, nothing more.
     private readonly HashSet<string> _letGo = new();
 
@@ -357,6 +360,8 @@ internal sealed class AudioManager : IDisposable
         _stayMutedAfterDeafen = MutePending || GetMute() == true;
         _liveBeforeDeafen.Clear();
         foreach (string id in _bringBack) _liveBeforeDeafen[id] = true; // still muted from the last one
+        _alreadyWaiting.Clear();
+        _alreadyWaiting.UnionWith(_bringBack);
         _bringBack.Clear();
     }
 
@@ -376,12 +381,10 @@ internal sealed class AudioManager : IDisposable
             if (ep.IsTarget) ok &= Undo(ep);
         // Earlier mics follow the ones in use: not live while the icon says muted. One in
         // use that can't be read may just have been unplugged, so it's brought back later.
-        if (!_stayMutedAfterDeafen && GetMute() != true)
-        {
-            _bringBack.UnionWith(_liveBeforeDeafen.Where(m => m.Value).Select(m => m.Key));
-            _bringBack.ExceptWith(_endpoints.Where(e => e.IsTarget && Read(e) != null).Select(e => e.Id));
-            ok &= BringBackMics(out _);
-        }
+        _bringBack.UnionWith(_stayMutedAfterDeafen ? _alreadyWaiting
+            : _liveBeforeDeafen.Where(m => m.Value).Select(m => m.Key));
+        _bringBack.ExceptWith(_endpoints.Where(e => e.IsTarget && Read(e) != null).Select(e => e.Id));
+        ok &= BringBackMics(out _);
 
         // With the mics in use muted, only an earlier one can still be failing. Leave that
         // one alone unless the user asked for a mute.
@@ -480,7 +483,11 @@ internal sealed class AudioManager : IDisposable
     }
 
     /// <summary>The user is muting by hand while deafened, so undeafen must not undo it.</summary>
-    public void KeepMutedAfterDeafen() => _stayMutedAfterDeafen = _muteAskedFor = true;
+    public void KeepMutedAfterDeafen()
+    {
+        _stayMutedAfterDeafen = _muteAskedFor = true;
+        _alreadyWaiting.Clear();
+    }
 
     /// <summary>Forget the deafen without touching any mic.</summary>
     public void ForgetDeafen()
