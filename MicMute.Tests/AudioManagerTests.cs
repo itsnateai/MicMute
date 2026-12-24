@@ -507,6 +507,79 @@ public class AudioManagerTests
     }
 
     [TestMethod]
+    public void NothingIsGuessedAtExitWhileAnotherMicInUseCannotBeRead()
+    {
+        _a.Muted = _b.Muted = true;
+        _windows.Calls = "B";
+        _audio.AdoptMuted = true;
+        _audio.Connect("");
+        _b.SilentChanges = _b.FailsRead = true;
+        _b.Muted = false; // the user, so the mutes weren't left over after all
+        _audio.RestoreMutedMics();
+        Assert.IsTrue(_a.Muted);
+    }
+
+    [TestMethod]
+    public void ARecordReadLateDoesNotOverrideWhatHappenedMeanwhile()
+    {
+        _a.Muted = _a.SilentChanges = true;
+        _audio.Connect("");
+        _a.Muted = false; // the user
+        _audio.GetMute();
+        _a.Muted = true; // and again on purpose
+        _audio.GetMute();
+        _audio.TakeOver(new[] { "A" });
+        _audio.Connect("");
+        _audio.RestoreMutedMics();
+        Assert.IsTrue(_a.Muted);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void OnlyAMicKnownToBeLiveThroughUsCountsAsLive(bool changedByAnotherApp)
+    {
+        _audio.Connect("");
+        CollectionAssert.AreEqual(new[] { "A" }, _audio.LiveMics.ToList());
+        if (changedByAnotherApp) _a.Muted = true; // not looked at yet
+        else _a.FailsRead = true;
+        Assert.IsFalse(_audio.LiveMics.Any());
+    }
+
+    [TestMethod]
+    public void ARecordWindowsWontLetUsSeeIsNotTakenForAMissingOne()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), $"micmute-test-{Guid.NewGuid():N}"));
+        var file = new FileInfo(Path.Combine(folder.FullName, "muted-mics.txt"));
+        File.WriteAllText(file.FullName, "A");
+        var user = System.Security.Principal.WindowsIdentity.GetCurrent().User!;
+        var denyFile = new System.Security.AccessControl.FileSystemAccessRule(user, System.Security.AccessControl.FileSystemRights.Read, System.Security.AccessControl.AccessControlType.Deny);
+        var denyFolder = new System.Security.AccessControl.FileSystemAccessRule(user, System.Security.AccessControl.FileSystemRights.ListDirectory, System.Security.AccessControl.AccessControlType.Deny);
+        var fileRules = file.GetAccessControl();
+        var folderRules = folder.GetAccessControl();
+        try
+        {
+            fileRules.AddAccessRule(denyFile); file.SetAccessControl(fileRules);
+            folderRules.AddAccessRule(denyFolder); folder.SetAccessControl(folderRules);
+            Assert.IsFalse(File.Exists(file.FullName), "the case this is about");
+            var record = new MuteRecord(file.FullName);
+            Assert.IsNull(record.Load());
+            Assert.IsTrue(record.Unread);
+        }
+        finally
+        {
+            folderRules.RemoveAccessRule(denyFolder); folder.SetAccessControl(folderRules);
+            fileRules.RemoveAccessRule(denyFile); file.SetAccessControl(fileRules);
+            file.Delete();
+            folder.Delete();
+        }
+        Assert.IsNull(new MuteRecord(file.FullName).Load());
+        var missing = new MuteRecord(file.FullName);
+        missing.Load();
+        Assert.IsFalse(missing.Unread, "really missing");
+    }
+
+    [TestMethod]
     public void AMicMutedAtLaunchThatIsAwayAtExitIsLeftForTheNextSession()
     {
         _a.Muted = true;

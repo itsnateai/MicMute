@@ -26,10 +26,15 @@ internal sealed class MuteRecord(string path)
     {
         try
         {
-            var ids = File.Exists(path) ? File.ReadAllLines(path).Where(line => line != "").ToList() : null;
-            if (ids != null) _saved = Join(ids);
+            var ids = File.ReadAllLines(path).Where(line => line != "").ToList();
+            _saved = Join(ids);
             Unread = false;
             return ids;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            Unread = false; // really missing. File.Exists also says so when it isn't allowed to look
+            return null;
         }
         catch (Exception ex)
         {

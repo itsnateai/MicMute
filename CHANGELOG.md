@@ -4,6 +4,11 @@
 
 All notable changes to MicMute are documented here.
 
+## [2.4.3] - 2026-12-24
+
+### Fixed
+- **Four rare cases where closing MicMute could unmute a mic you had muted yourself.** They needed a second mic that had stopped responding, or a list of muted mics that Windows wouldn't let MicMute read. When MicMute isn't sure, the mic now stays muted.
+
 ## [2.4.2] - 2026-12-24
 
 ### Fixed
