@@ -11,7 +11,14 @@ public static class TestRun
 internal sealed class FakeMic(string id)
 {
     public readonly string Id = id;
-    public bool Plugged = true;
+    private bool _plugged = true;
+    public bool Plugged { get => _plugged; set { _plugged = value; if (!value && DiesWhenUnplugged) Generation++; } }
+    /// <summary>
+    /// False: like a real USB headset. While it's away, open handles still read its last
+    /// state and only refuse to change it, and they work again when it's back.
+    /// True: open handles are dead for good.
+    /// </summary>
+    public bool DiesWhenUnplugged;
     private bool _muted;
     /// <summary>Setting this is another app doing it.</summary>
     public bool Muted { get => _muted; set => Change(value, byApp: false); }
@@ -49,14 +56,18 @@ internal sealed class FakeWindows(params FakeMic[] mics) : IMicSystem, IMicSessi
 
     private FakeMic? Find(string id) => mics.FirstOrDefault(m => m.Id == id);
     public IMicSession Open() => Down ? null! : this;
-    public string GetDefaultId(int role) => role == 0 ? Default : Calls;
+    public string GetDefaultId(int role)
+    {
+        string id = role == 0 ? Default : Calls;
+        return Find(id) is { Plugged: false, DiesWhenUnplugged: false } ? "" : id;
+    }
     public List<string> GetActiveIds() => mics.Where(m => m.Plugged).Select(m => m.Id).ToList();
     public bool? IsActive(string id) => CannotTellIfActive ? null : Find(id)?.Plugged == true;
     public string GetName(string id) => "Mic " + id;
     public IMicHandle OpenMic(string id)
     {
         var mic = Find(id);
-        return mic is null || mic.RefusesOpen || !mic.Plugged ? null! : new Handle(mic);
+        return mic is null || mic.RefusesOpen || (!mic.Plugged && mic.DiesWhenUnplugged) ? null! : new Handle(mic);
     }
     public void Dispose() { }
     public bool GetSpeakerMute() => SpeakersMuted;
@@ -67,7 +78,7 @@ internal sealed class FakeWindows(params FakeMic[] mics) : IMicSystem, IMicSessi
         private readonly FakeMic _mic;
         private readonly int _generation, _writeGeneration;
         private bool _disposed;
-        private bool Dead => _generation != _mic.Generation || !_mic.Plugged;
+        private bool Dead => _generation != _mic.Generation || (!_mic.Plugged && _mic.DiesWhenUnplugged);
         public Handle(FakeMic mic) { _mic = mic; _writeGeneration = mic.WriteGeneration; _generation = mic.Generation; mic.Open.Add(_generation); mic.OnChange += Notify; }
         public bool ChangedByOther { get; private set; }
         private void Notify(bool byApp) { if (!Dead) ChangedByOther = !byApp; }
@@ -82,6 +93,7 @@ internal sealed class FakeWindows(params FakeMic[] mics) : IMicSystem, IMicSessi
             changed = false;
             Assert.IsFalse(_disposed, "write after release");
             if (Dead || _writeGeneration != _mic.WriteGeneration) return false;
+            if (!_mic.Plugged) return muted == _mic.Muted;
             if (muted && _mic.AnotherAppMutesFirst)
             {
                 _mic.AnotherAppMutesFirst = false;

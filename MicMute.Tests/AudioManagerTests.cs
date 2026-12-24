@@ -471,6 +471,18 @@ public class AudioManagerTests
     }
 
     [TestMethod]
+    public void AnotherAppsMuteIsRememberedWhenTheHandleThenDies()
+    {
+        _audio.Connect("");
+        _audio.SetMute(true);
+        _a.Muted = false; // another app, between two looks
+        _a.Muted = true;
+        _a.BreakOpenHandles();
+        _audio.RestoreMutedMics();
+        Assert.IsTrue(_a.Muted);
+    }
+
+    [TestMethod]
     public void AnEarlierMicNeverComesBackBeforeTheOneInUse()
     {
         _audio.Connect("");
