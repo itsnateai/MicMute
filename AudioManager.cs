@@ -410,8 +410,13 @@ internal sealed class AudioManager : IDisposable
         if (session == null) return true; // later
 
         bool ok = true;
-        foreach (string id in _bringBack.ToArray())
+        bool IsInUse(string id) => _endpoints.Exists(e => e.IsTarget && e.Id == id);
+        foreach (string id in _bringBack.OrderByDescending(IsInUse).ToArray())
         {
+            // The ones in use come first. The rest only follow once one of those is live,
+            // or they would be live behind an icon that says muted.
+            if (!IsInUse(id) && !_endpoints.Exists(e => e.IsTarget && Read(e) == false)) break;
+
             var ep = _endpoints.Find(e => e.Id == id);
             bool held = ep != null;
             if (!held)

@@ -471,6 +471,30 @@ public class AudioManagerTests
     }
 
     [TestMethod]
+    public void AnEarlierMicNeverComesBackBeforeTheOneInUse()
+    {
+        _audio.Connect("");
+        _audio.BeginDeafen();
+        _audio.SetMute(true);
+        _windows.Default = _windows.Calls = "B";
+        _audio.Connect("");
+        _audio.SetMute(true);
+        _b.BreakOpenHandles();
+        _windows.CannotTellIfActive = true; // so B can't be reached, and both have to wait
+        _audio.EndDeafen();
+        Assert.IsTrue(_a.Muted && _b.Muted);
+
+        _windows.CannotTellIfActive = false;
+        _b.IgnoresMute = true;
+        Assert.IsFalse(_audio.BringBackMics(out _));
+        Assert.IsTrue(_a.Muted, "live behind a muted icon");
+
+        _b.IgnoresMute = false;
+        Assert.IsTrue(_audio.BringBackMics(out _));
+        Assert.IsFalse(_a.Muted || _b.Muted);
+    }
+
+    [TestMethod]
     public void LettingGoOfAMicLooksAtItOneLastTime()
     {
         _a.SilentChanges = true;
