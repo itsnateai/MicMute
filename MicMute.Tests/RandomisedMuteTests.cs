@@ -174,6 +174,12 @@ public class RandomisedMuteTests
                 case 9:
                     mic.Plugged = !mic.Plugged;
                     if (!mic.Plugged) mic.Generation++;
+                    // Windows usually moves to another mic by itself.
+                    if (!mic.Plugged && random.Next(4) != 0 && mics.FirstOrDefault(m => m.Plugged) is { } standIn)
+                    {
+                        if (windows.Default == mic.Id) windows.Default = standIn.Id;
+                        if (windows.Calls == mic.Id) windows.Calls = standIn.Id;
+                    }
                     step = $"{mic.Id} plugged={mic.Plugged}";
                     Connect(false, false);
                     break;
@@ -216,6 +222,7 @@ public class RandomisedMuteTests
                 if (!mayUnmute && before[m] && !mics[m].Muted)
                 {
                     if (!mayReturn.Remove(mics[m])) Fail($"{mics[m].Id} went live");
+                    if (audio.GetMute() == true) Fail($"{mics[m].Id} came back live behind a muted icon");
                     if (!owned[m]) Fail($"coming back undid someone else's mute of {mics[m].Id}");
                 }
         }
