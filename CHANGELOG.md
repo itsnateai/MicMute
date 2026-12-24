@@ -4,13 +4,13 @@
 
 All notable changes to MicMute are documented here.
 
-## [2.4.2] - Unreleased
+## [2.4.2] - 2026-12-24
 
 ### Fixed
 - **Deafen and mute work while a headset is unplugged.** If it was live when you unplugged it, MicMute kept trying to mute it, cancelled the deafen, and warned that a mic may be live.
-- **Undeafen brings your headset mic back if it dropped out while you were deafened.** It stayed muted when it reconnected if another mic was plugged in. The same goes for switching to another mic while deafened, and for a headset that is still unplugged when you undeafen: it comes back live when you plug it in, unless MicMute shows muted at that moment.
+- **Undeafen brings your headset mic back if it dropped out while you were deafened.** It stayed muted when it reconnected if another mic was plugged in. The same goes for switching to another mic while deafened, and for a headset that is still unplugged when you undeafen: it comes back live when you plug it in, unless MicMute shows muted at that moment. If the mic refuses to unmute, MicMute tries three times and then tells you.
 - **Exit and undeafen no longer undo a mute that another app made.** MicMute worked out whose mute it was by looking once a second. Windows now tells it, and it keeps an eye on a mic you switched away from until its mute is undone.
-- **MicMute remembers which mics it muted if it is closed by a shutdown or a crash.** Before, it guessed, and exit could unmute a mic you had muted on purpose. The list is kept in `%LOCALAPPDATA%\MicMute\muted-mics.txt`.
+- **MicMute remembers which mics it muted if it is closed by a shutdown or a crash.** Before, it guessed, and exit could unmute a mic you had muted on purpose. The list is kept in `%LOCALAPPDATA%\MicMute\muted-mics.txt`. MicMute can't see changes made while it is closed or while a mic is unplugged, and the first start after this update still has to guess.
 - **Exit unmutes a mic left muted by an earlier session even if Windows audio restarted just before.** A headset that is unplugged at exit is unmuted the next time MicMute exits with it plugged in.
 - **A deafen that fails no longer mutes a mic you used earlier** when you hadn't asked for a mute.
 - With Mute Lock, the warning that an earlier mic may be live ends as soon as it is muted again.
