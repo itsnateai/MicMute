@@ -82,7 +82,9 @@ public class RandomisedMuteTests
             for (int m = 0; m < mics.Length; m++)
             {
                 bool inUse = audio.TargetNames.Split(" + ").Contains("Mic " + mics[m].Id) || audio.GetMute() == false;
-                if (mics[m].Muted && (alreadyWaiting.Contains(mics[m]) || (!mutedByHand && liveSinceDeafen.Contains(mics[m])))) mayReturn.Add(mics[m]);
+                // Even one that is live now: if it's out of reach, the app can't know that. Undoing a
+                // mute it could have noticed still fails, below.
+                if (alreadyWaiting.Contains(mics[m]) || (!mutedByHand && liveSinceDeafen.Contains(mics[m]))) mayReturn.Add(mics[m]);
                 if (inUse && mics[m].Muted && owned[m] && liveAtDeafen.Contains(mics[m])
                     && !mics[m].IgnoresMute && !unsure.Contains(mics[m]) && !mutedByHand && !windows.CannotTellIfActive)
                 {
