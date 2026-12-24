@@ -483,6 +483,45 @@ public class AudioManagerTests
     }
 
     [TestMethod]
+    [DataRow(null)]
+    [DataRow(true)]
+    public void AVolumeChangeByAnotherAppIsNotAMute(bool? mutedAtFirst)
+    {
+        nint data = System.Runtime.InteropServices.Marshal.AllocHGlobal(32);
+        try
+        {
+            var watcher = new AudioManager.MuteWatcher();
+            watcher.StartFrom(mutedAtFirst); // null: it couldn't be read yet
+            void Notify(bool muted)
+            {
+                System.Runtime.InteropServices.Marshal.Copy(new byte[32], 0, data, 32); // someone else's: no GUID
+                System.Runtime.InteropServices.Marshal.WriteInt32(data, 16, muted ? 1 : 0);
+                watcher.OnNotify(data);
+            }
+            Notify(true);
+            Assert.IsFalse(watcher.ChangedByOther);
+            Notify(false);
+            Assert.IsTrue(watcher.ChangedByOther);
+        }
+        finally { System.Runtime.InteropServices.Marshal.FreeHGlobal(data); }
+    }
+
+    [TestMethod]
+    public void AMicMutedAtLaunchThatIsAwayAtExitIsLeftForTheNextSession()
+    {
+        _a.Muted = true;
+        _audio.AdoptMuted = true;
+        _audio.Connect("");
+        _windows.Default = _windows.Calls = "B";
+        _audio.Connect("");
+        _audio.SetMute(true);
+        _a.Plugged = false;
+        _audio.RestoreMutedMics();
+        Assert.IsFalse(_b.Muted);
+        CollectionAssert.AreEqual(new[] { "A" }, _audio.MutedByUs.ToList());
+    }
+
+    [TestMethod]
     public void AnEarlierMicNeverComesBackBeforeTheOneInUse()
     {
         _audio.Connect("");
@@ -498,11 +537,11 @@ public class AudioManagerTests
 
         _windows.CannotTellIfActive = false;
         _b.IgnoresMute = true;
-        Assert.IsFalse(_audio.BringBackMics(out _));
+        Assert.IsFalse(_audio.BringBackMics(out _, out _));
         Assert.IsTrue(_a.Muted, "live behind a muted icon");
 
         _b.IgnoresMute = false;
-        Assert.IsTrue(_audio.BringBackMics(out _));
+        Assert.IsTrue(_audio.BringBackMics(out _, out _));
         Assert.IsFalse(_a.Muted || _b.Muted);
     }
 

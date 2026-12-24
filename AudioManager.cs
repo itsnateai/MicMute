@@ -63,6 +63,7 @@ internal sealed class AudioManager : IDisposable
         public bool LastMuted;
         /// <summary>It was live when we muted it, and nobody else has touched the mute since.</summary>
         public bool MutedByUs { get => field && !Mic.ChangedByOther; set; }
+        public bool MuteOnReturn; // an earlier mic that was live when it was unplugged, and then we muted
         public string Name => Mic.Name;
     }
 
@@ -91,7 +92,11 @@ internal sealed class AudioManager : IDisposable
     private readonly Dictionary<string, bool> _liveBeforeDeafen = new();
 
     // Mics that undeafen should have unmuted but couldn't reach. Done when they return.
+    // One that is there but refuses gets a few tries, as it can need a moment after being
+    // plugged in. Not more: going live long after the undeafen would be a surprise.
     private readonly HashSet<string> _bringBack = new();
+    private readonly Dictionary<string, int> _failedTries = new();
+    private const int MaxTries = 3;
 
     // The ones that were already waiting when this deafen began.
     private readonly HashSet<string> _alreadyWaiting = new();
@@ -231,7 +236,8 @@ internal sealed class AudioManager : IDisposable
         foreach (var old in previous)
         {
             if (next.Exists(e => e.Id == old.Id)) continue;
-            var ep = dropOthers ? null : reopen ? Open(session, old.Id) : old;
+            var ep = dropOthers ? null : !reopen ? old
+                : Open(session, old.Id) ?? (old.MuteOnReturn ? old : null);
             if (ep == null)
             {
                 if (IsOurs(old)) LeaveMuted(old.Id, old.Mic); // still open, to keep watching it
@@ -256,10 +262,16 @@ internal sealed class AudioManager : IDisposable
             bool ours = TakeLeftMuted(ep.Id) || old is { MutedByUs: true };
             ep.MutedByUs = ours && ep.LastMuted;
             if (adopt) _adopted.Add(ep.Id);
+            ep.MuteOnReturn |= old is { MuteOnReturn: true };
         }
         _connectedBefore = true;
 
         _endpoints = next;
+        foreach (var ep in next.Where(e => e.MuteOnReturn && session.IsActive(e.Id) == true).ToList())
+        {
+            ep.MuteOnReturn = false;
+            if (!ep.IsTarget && !Write(ep, true)) MutePending = true;
+        }
         _connectFailureLogged = false;
         UsingFallback = !string.IsNullOrEmpty(deviceId) && !all && !chosenActive;
 
@@ -310,7 +322,11 @@ internal sealed class AudioManager : IDisposable
             unreadable |= muted == null;
             all &= muted == true;
         }
-        if (!unreadable && !all && !MutePending) _muteAskedFor = false; // it's live again
+        if (!unreadable && !all && !MutePending) // it's live again
+        {
+            _muteAskedFor = false;
+            ForgetMuteOnReturn();
+        }
         return unreadable ? null : all;
     }
 
@@ -331,17 +347,12 @@ internal sealed class AudioManager : IDisposable
         bool ok = true;
         foreach (var ep in _endpoints.ToArray())
         {
+            ep.MuteOnReturn = false;
             if (Write(ep, muted)) continue;
-
             if (!ep.IsTarget && IsUnplugged(ep.Id))
-            {
-                // An earlier mic that is gone. Nothing to control.
-                if (IsOurs(ep)) LeaveMuted(ep.Id, null);
-                ep.Mic.Dispose();
-                _endpoints.Remove(ep);
-                continue;
-            }
-            ok = false;
+                ep.MuteOnReturn = muted; // it can't be live while it's away
+            else
+                ok = false;
         }
         MutePending = muted && !ok;
         return ok;
@@ -378,8 +389,10 @@ internal sealed class AudioManager : IDisposable
         else
         {
             _bringBack.UnionWith(_liveBeforeDeafen.Where(m => m.Value).Select(m => m.Key));
+            ForgetMuteOnReturn();
         }
-        bool ok = BringBackMics(out _);
+        _failedTries.Clear();
+        bool ok = BringBackMics(out _, out _);
 
         // With the mics in use muted, only an earlier one can still be failing. Leave that
         // one alone unless the user asked for a mute.
@@ -393,10 +406,11 @@ internal sealed class AudioManager : IDisposable
     /// it's back, and an earlier one waits while the mic in use is muted. Muting cancels it.
     /// </summary>
     /// <param name="inUse">One of them is in use now, so what the icon shows has changed.</param>
-    /// <returns>False if one is there but wouldn't unmute. The next call tries it again.</returns>
-    public bool BringBackMics(out bool inUse)
+    /// <param name="gaveUp">One has now refused too often, and stays muted.</param>
+    /// <returns>False if one is there but wouldn't unmute.</returns>
+    public bool BringBackMics(out bool inUse, out bool gaveUp)
     {
-        inUse = false;
+        inUse = gaveUp = false;
         if (_bringBack.Count == 0) return true;
         using var session = _system.Open();
         if (session == null) return true; // later
@@ -435,7 +449,9 @@ internal sealed class AudioManager : IDisposable
 
             bool done = !ep.MutedByUs || Write(ep, false);
             ok &= done;
-            if (done) _bringBack.Remove(id);
+            int failed = done ? 0 : _failedTries[id] = _failedTries.GetValueOrDefault(id) + 1;
+            if (done || failed == MaxTries) _bringBack.Remove(id);
+            gaveUp |= failed == MaxTries;
             inUse |= done && ep.IsTarget;
             if (held) continue;
             _leftMuted[id] = ep.Mic; // it may have been reopened
@@ -465,8 +481,14 @@ internal sealed class AudioManager : IDisposable
         }
     }
 
+    private void ForgetMuteOnReturn()
+    {
+        foreach (var ep in _endpoints) ep.MuteOnReturn = false;
+    }
+
     private void LeaveMuted(string id, IMicHandle mic)
     {
+        if (_leftMuted.TryGetValue(id, out var before) && before != mic) before?.Dispose();
         _leftMuted[id] = mic;
         _adopted.Remove(id); // tracked here from now on
     }
@@ -549,7 +571,11 @@ internal sealed class AudioManager : IDisposable
         ReopenDeadHandles();
         // Only ours: a mic that was muted some other way stays muted.
         foreach (var ep in _endpoints.Where(IsOurs).ToList())
-            if (!IsUnplugged(ep.Id)) Write(ep, false); // otherwise the next session does it
+        {
+            if (!IsUnplugged(ep.Id) && Write(ep, false)) continue;
+            ep.MutedByUs = false;
+            LeaveMuted(ep.Id, null); // for another try below, or the next session
+        }
 
         if (_leftMuted.Count == 0) return;
         using var session = _system.Open();
@@ -647,23 +673,30 @@ internal sealed class AudioManager : IDisposable
     /// It only takes a note. It must never block, throw, or call back into Windows audio.
     /// </summary>
     [ComImport, Guid("657804FA-D6AD-4496-8A60-352752AF4F89"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IAudioEndpointVolumeCallback
+    internal interface IAudioEndpointVolumeCallback
     {
         [PreserveSig] int OnNotify(nint pData);
     }
 
-    private sealed class MuteWatcher(bool muted) : IAudioEndpointVolumeCallback
+    internal sealed class MuteWatcher : IAudioEndpointVolumeCallback
     {
-        private bool _muted = muted;
+        private const int Unknown = -1;
+        private int _muted = Unknown;
         public volatile bool ChangedByOther;
+
+        /// <summary>What it was to begin with, if that could be read and nothing has changed it yet.</summary>
+        public void StartFrom(bool? muted)
+        {
+            if (muted != null) Interlocked.CompareExchange(ref _muted, muted.Value ? 1 : 0, Unknown);
+        }
 
         public int OnNotify(nint pData)
         {
             if (pData == 0) return 0;
             // AUDIO_VOLUME_NOTIFICATION_DATA starts with the GUID, then the mute state.
-            bool now = Marshal.ReadInt32(pData, 16) != 0;
-            if (now == _muted) return 0; // only the volume changed
-            _muted = now;
+            int now = Marshal.ReadInt32(pData, 16) != 0 ? 1 : 0;
+            int before = Interlocked.Exchange(ref _muted, now);
+            if (before == now || before == Unknown) return 0; // only the volume changed, or we can't tell
             ChangedByOther = Marshal.PtrToStructure<Guid>(pData) != OurChange;
             return 0;
         }
@@ -673,14 +706,13 @@ internal sealed class AudioManager : IDisposable
     {
         private readonly string name;
         private readonly nint pVolume;
-        private readonly MuteWatcher _watcher;
+        private readonly MuteWatcher _watcher = new();
         private readonly nint _pNotify; // 0 if Windows won't notify us; everything else still works
 
         public CoreAudioMic(string name, nint pVolume)
         {
             this.name = name;
             this.pVolume = pVolume;
-            _watcher = new MuteWatcher(GetMute() == true);
             try
             {
                 nint p = Marshal.GetComInterfaceForObject<MuteWatcher, IAudioEndpointVolumeCallback>(_watcher);
@@ -693,6 +725,7 @@ internal sealed class AudioManager : IDisposable
                 }
             }
             catch (Exception ex) { Log.Warn("Can't watch for mute changes: " + ex.Message); }
+            _watcher.StartFrom(GetMute());
         }
 
         public string Name => name;

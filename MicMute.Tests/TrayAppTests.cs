@@ -48,6 +48,7 @@ public class TrayAppTests
         public void Reinit() => Call("ReinitMic");
         public void Pick(string id) => Call("SelectDevice", id);
         public void Exit() => Call("ExitApplication");
+        public bool SavedAsMuted => ((Config)Get("_config")!).LastMuteState;
         public bool IconMuted => (bool)Get("_muted")!;
         public string Tooltip => ((NotifyIcon)Get("_trayIcon")!).Text;
         public string Bubble => (string?)typeof(OsdForm).GetField("_customText", Any)!.GetValue(Get("_osdForm")) ?? "";
@@ -468,6 +469,104 @@ public class TrayAppTests
     });
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void AHeadsetThatWasLiveWhenUnpluggedIsMutedOnReturnIfTheUserMutedMeanwhile(bool deafen) => Run("", app =>
+    {
+        Unplug(app, _a, "B");
+        if (deafen) app.Deafen(); else app.Press();
+        app.Tick(3);
+        PlugIn(app, _a, asDefault: false);
+        Assert.IsTrue(_a.Muted && _b.Muted && app.IconMuted, "live behind a muted icon");
+        if (deafen) app.Deafen(); else app.Press();
+        Assert.IsFalse(_a.Muted || _b.Muted || app.IconMuted);
+
+        Unplug(app, _a, "B");
+        app.Press();
+        app.Press();
+        PlugIn(app, _a, asDefault: false);
+        app.Tick(2);
+        Assert.IsFalse(_a.Muted, "the user isn't muted any more");
+    });
+
+    [TestMethod]
+    public void AHotkeyPressMeansUnmuteWhileAnUndeafenIsStillFinishing() => Run("", app =>
+    {
+        app.Deafen();
+        _a.IgnoresMute = true;
+        app.Deafen();
+        StringAssert.Contains(app.Bubble, "unmute failed");
+        Assert.IsTrue(app.IconMuted);
+        _a.IgnoresMute = false;
+        app.Press();
+        Assert.IsFalse(_a.Muted || app.IconMuted);
+    });
+
+    [TestMethod]
+    public void AMicThatGoesLiveLateSaysSoAndIsSavedAsLive() => Run("StartMuted=last", app =>
+    {
+        app.Deafen();
+        _a.IgnoresMute = true;
+        app.Deafen();
+        Assert.IsTrue(app.IconMuted && app.SavedAsMuted);
+        _a.IgnoresMute = false;
+        app.Tick();
+        Assert.IsFalse(_a.Muted || app.IconMuted || app.SavedAsMuted);
+        StringAssert.Contains(app.Bubble, "live again");
+    });
+
+    [TestMethod]
+    public void AMicThatRefusesToUnmuteDoesNotGoLiveMuchLater() => Run("", app =>
+    {
+        app.Deafen();
+        _a.IgnoresMute = true;
+        app.Deafen();
+        app.Tick(5);
+        StringAssert.Contains(app.Bubble, "Couldn't unmute");
+        _a.IgnoresMute = false;
+        app.Tick(5);
+        Assert.IsTrue(_a.Muted && app.IconMuted, "by now the user may rely on it");
+        app.Press();
+        Assert.IsFalse(_a.Muted || app.IconMuted);
+    });
+
+    [TestMethod]
+    public void MuteLockStillGuardsAnEarlierMicWhileTheOneInUseWontUnmute() => Run("MuteLock=1", app =>
+    {
+        app.Windows.Default = app.Windows.Calls = "B";
+        app.Tick();
+        app.Windows.Default = app.Windows.Calls = "A";
+        app.Tick();
+        app.Deafen();
+        Assert.IsTrue(_a.Muted && _b.Muted);
+        _a.IgnoresMute = true;
+        app.Deafen();
+        _b.Muted = false; // another app
+        app.Tick(4);
+        Assert.IsTrue(_b.Muted && app.IconMuted);
+    });
+
+    [TestMethod]
+    public void MuteLockDoesNotLetAWaitingHeadsetSlipThrough()
+    {
+        _b.Muted = true;
+        Run("MuteLock=1", app =>
+        {
+            app.Deafen();
+            Unplug(app, _a, "B");
+            app.Deafen();
+            PlugIn(app, _a, asDefault: false);
+            Assert.IsTrue(_a.Muted && app.IconMuted);
+            bool wentLive = false;
+            _a.OnChange += _ => wentLive |= !_a.Muted;
+            _b.Muted = false; // another app
+            app.Tick(4);
+            Assert.IsTrue(_a.Muted && _b.Muted && app.IconMuted);
+            Assert.IsFalse(wentLive);
+        });
+    }
+
+    [TestMethod]
     public void MuteLockDoesNotUndoAHeadsetComingBackLate() => Run("MuteLock=1", app =>
     {
         app.Deafen();
@@ -475,9 +574,9 @@ public class TrayAppTests
         app.Deafen();
         _a.IgnoresMute = true;
         PlugIn(app, _a, asDefault: true);
-        app.Tick(2);
+        app.Tick();
         Assert.IsTrue(app.IconMuted);
-        _a.IgnoresMute = false;
+        _a.IgnoresMute = false; // before the third and last try
         app.Tick(3);
         Assert.IsFalse(_a.Muted || _b.Muted || app.IconMuted);
     });
@@ -503,9 +602,8 @@ public class TrayAppTests
         app.Deafen();
         _a.IgnoresMute = true;
         PlugIn(app, _a, asDefault: false);
-        app.Tick(4);
-        StringAssert.Contains(app.Bubble, "Couldn't unmute");
-        _a.IgnoresMute = false;
+        app.Tick();
+        _a.IgnoresMute = false; // it needed a moment
         app.Tick();
         Assert.IsFalse(_a.Muted);
     });

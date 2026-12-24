@@ -610,18 +610,24 @@ internal sealed class TrayApp : Form
     // Finish an undeafen for a mic that was away. It can need a moment after it's plugged in.
     private void BringBackMics()
     {
-        bool ok = _audio.BringBackMics(out bool inUse);
-        if (inUse) // our doing, so Mute Lock mustn't take it for another app's
+        // If another app unmuted the mic in use, Mute Lock is about to undo that.
+        if (_config.MuteLock && _muted && !_audio.BringingBackMicInUse) return;
+
+        _audio.BringBackMics(out bool inUse, out bool gaveUp);
+        if (inUse && _muted) // our doing, so Mute Lock mustn't take it for another app's
         {
             _muted = _audio.GetMute() ?? false;
+            RememberMute();
             SyncTrayIcon();
+            if (!_muted)
+            {
+                PlayFeedback();
+                ShowTimedTooltip("The microphone is live again.", 3000);
+            }
         }
-        if (ok) _bringBackFails = 0;
-        else if (++_bringBackFails == 3)
-            ShowTimedTooltip("Couldn't unmute a mic that was muted by deafen.\nMicMute will keep trying.", 5000);
+        if (gaveUp)
+            ShowTimedTooltip("Couldn't unmute a mic that was muted by deafen.\nTry Tray \u2192 Reinit Mic.", 5000);
     }
-
-    private int _bringBackFails;
 
     /// <summary>
     /// Note which mics are muted because of us, for the next session. Call after anything
@@ -774,6 +780,8 @@ internal sealed class TrayApp : Form
         // If a mute is still failing, the icon shows live and this press means "mute",
         // even if the retry inside RefreshMic gets there first.
         bool stillTryingToMute = _audio.MutePending && !_muted;
+        // The other way round for an unmute that undeafen hasn't managed yet.
+        bool stillTryingToUnmute = _muted && _audio.BringingBackMicInUse;
         bool? current = RefreshMic();
         if (current == null)
         {
@@ -784,7 +792,7 @@ internal sealed class TrayApp : Form
             return;
         }
 
-        bool newState = stillTryingToMute || !current.Value;
+        bool newState = stillTryingToMute || (!current.Value && !stillTryingToUnmute);
         if (newState)
             _audio.KeepMutedAfterDeafen(); // before the write, which can fail and be retried
         bool ok = _audio.SetMute(newState);
