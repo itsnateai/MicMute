@@ -104,6 +104,8 @@ internal sealed class AudioManager : IDisposable
     // Mics the user switched away from. We only undo our mute there, nothing more.
     private readonly HashSet<string> _letGo = new();
 
+    private readonly HashSet<string> _held = new(); // every mic we have held this session
+
     private bool _connectedBefore;
     private bool _connectFailureLogged;
     private bool _disposed;
@@ -132,10 +134,14 @@ internal sealed class AudioManager : IDisposable
     /// </summary>
     public bool AdoptMuted { get; set; }
 
-    /// <summary>Mics the last session muted and never unmuted. Call before the first Connect.</summary>
+    /// <summary>
+    /// Mics the last session muted and never unmuted. If this comes late, one we have
+    /// already held this session is skipped: what happened to it since counts for more.
+    /// </summary>
     public void TakeOver(IEnumerable<string> ids)
     {
-        foreach (string id in ids) _leftMuted.TryAdd(id, null);
+        foreach (string id in ids)
+            if (!_held.Contains(id)) _leftMuted.TryAdd(id, null);
     }
 
     /// <summary>Mics that are muted because of us, in use or not. What exit would unmute.</summary>
@@ -143,12 +149,13 @@ internal sealed class AudioManager : IDisposable
         _endpoints.Where(IsOurs).Select(e => e.Id).Union(_leftMuted.Keys);
 
     // The one rule for whose mute it is. One that was there at launch counts only while
-    // every mic in use has stayed muted since.
-    private bool IsOurs(Endpoint ep) => ep.MutedByUs || (_adopted.Contains(ep.Id)
-        && _endpoints.TrueForAll(e => !e.IsTarget || e.LastMuted));
+    // every mic in use has stayed muted since, which has to be seen for the other ones.
+    private bool IsOurs(Endpoint ep) => ep.MutedByUs || (_adopted.Contains(ep.Id) && ep.LastMuted
+        && _endpoints.TrueForAll(e => !e.IsTarget || e == ep || Read(e) == true));
 
     /// <summary>Mics that are live and in our hands, so push-to-talk will mute them again.</summary>
-    public IEnumerable<string> LiveMics => _endpoints.Where(e => !e.LastMuted).Select(e => e.Id);
+    public IEnumerable<string> LiveMics => _endpoints
+        .Where(e => !e.Mic.ChangedByOther && e.Mic.GetMute() == false).Select(e => e.Id);
 
     /// <summary>False until the first mic is found.</summary>
     public bool HasConnected => _connectedBefore;
@@ -256,6 +263,7 @@ internal sealed class AudioManager : IDisposable
         bool adopt = AdoptMuted && !all && !_connectedBefore && next.TrueForAll(e => e.LastMuted);
         foreach (var ep in next)
         {
+            _held.Add(ep.Id);
             _letGo.Remove(ep.Id);
             // A reopened mic is a new object; keep what we know about it.
             var old = previous.Find(e => e.Id == ep.Id);
@@ -294,11 +302,8 @@ internal sealed class AudioManager : IDisposable
     public void Release()
     {
         foreach (var ep in _endpoints) Read(ep); // one last look, in case it has gone live
-        foreach (var ep in _endpoints)
-        {
-            if (IsOurs(ep)) LeaveMuted(ep.Id, null);
-            ep.Mic.Dispose();
-        }
+        foreach (var ep in _endpoints.Where(IsOurs).ToList()) LeaveMuted(ep.Id, null);
+        foreach (var ep in _endpoints) ep.Mic.Dispose();
         _endpoints.Clear();
         UsingFallback = false;
         MutePending = false;
