@@ -222,9 +222,42 @@ internal sealed class SettingsDialog : Form
         btnCancel.Click += (_, _) => Close();
         CancelButton = btnCancel;
 
-        stack.Add(Bars.Split(
+        // Own row: the footer below has no width left for a fourth link.
+        var lnkCoffee = Fields.Nav("Buy me a coffee");
+        lnkCoffee.LinkClicked += (_, _) =>
+        {
+            try
+            {
+                using var proc = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = "https://buymeacoffee.com/itsnateai",
+                    UseShellExecute = true,
+                });
+            }
+            catch (Exception ex) when (
+                ex is System.ComponentModel.Win32Exception
+                   or InvalidOperationException
+                   or System.IO.FileNotFoundException
+                   or UnauthorizedAccessException)
+            {
+                Log.Warn("Open Buy Me a Coffee URL failed: " + ex.Message);
+                MessageBox.Show(this,
+                    "Couldn’t open the page in your browser.\n\n" +
+                    "Details: " + ex.Message,
+                    "MicMute — Open URL",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        };
+        // Tight margins on both rows: at 175% on a 1080p screen the dialog only just fits.
+        var coffeeRow = Bars.Split(new Control[] { lnkCoffee }, Array.Empty<Control>());
+        coffeeRow.Margin = Padding.Empty;
+        stack.Add(coffeeRow);
+
+        var footerRow = Bars.Split(
             new Control[] { lnkGitHub, lnkHelp, lnkUpdate },
-            new Control[] { btnOK, btnApply, btnCancel }));
+            new Control[] { btnOK, btnApply, btnCancel });
+        footerRow.Margin = new Padding(0, 2, 0, 0);
+        stack.Add(footerRow);
 
         // Placeholder client size; OnLoad sets the real one — width = the design width
         // scaled to the device, height = the laid-out content height — with real handle

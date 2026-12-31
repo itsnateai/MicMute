@@ -4,6 +4,11 @@
 
 All notable changes to MicMute are documented here.
 
+## [2.4.4] - 2026-12-31
+
+### Fixed
+- **Buy Me a Coffee link was bad 🙃** Updated, and added a link to Settings. Fuel for Claude is appreciated <3 ~
+
 ## [2.4.3] - 2026-12-24
 
 ### Fixed
