@@ -8,6 +8,8 @@
 
 Global hotkey microphone mute/unmute with push to talk for Windows.
 
+**Try it in your browser:** [itsnateai.github.io](https://itsnateai.github.io/#micmute)
+
 A lightweight system tray utility that lets you mute and unmute your microphone from anywhere using a hotkey or tray icon click. Works at the Windows audio level — affects all apps at once (Zoom, Discord, Teams, etc.).
 
 ## Features
