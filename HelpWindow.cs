@@ -31,7 +31,7 @@ Red tray icon = mic is muted
 • Left-click the tray icon to toggle mute.
 • Press your hotkey (default: Win+Shift+Ctrl+A) to toggle from anywhere.
 • Right-click the tray icon for the full menu (change mode, pick a mic, open settings, etc.).
-• Change your hotkey anytime via Tray → ""Change Hotkey…"" in the menu.
+• Change your hotkey anytime: right-click the tray icon, then Settings… → Hotkeys.
 
 ——— MODES ————————————————————————
 

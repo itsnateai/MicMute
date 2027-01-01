@@ -74,6 +74,15 @@ public class SettingsDialogValidationTests
     }
 
     [TestMethod]
+    public void Help_NamesOnlyMenuItemsThatExist()
+    {
+        string help = (string)typeof(HelpWindow).GetField("s_helpText",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetValue(null)!;
+        Assert.IsFalse(help.Contains("Change Hotkey"), "there is no such menu item");
+        StringAssert.Contains(help, "Settings… → Hotkeys");
+    }
+
+    [TestMethod]
     public void Settings_OpensCenteredAtItsFinalSize()
     {
         // WinForms centers with the size the window has before OnLoad fits it to its content, so at

@@ -4,6 +4,12 @@
 
 All notable changes to MicMute are documented here.
 
+## [2.4.5] - 2027-01-01
+
+### Fixed
+- **Settings opens in the middle of the screen.** At 150% display scaling its lower edge could open below the screen.
+- **Help names the right place to change your hotkey:** right-click the tray icon, then Settings… → Hotkeys.
+
 ## [2.4.4] - 2026-12-31
 
 ### Fixed
