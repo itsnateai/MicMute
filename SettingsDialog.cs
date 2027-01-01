@@ -929,6 +929,8 @@ internal sealed class SettingsDialog : Form
         ClientSize = new Size(w, ClientSize.Height);
         _stack.Root.PerformLayout();
         ClientSize = new Size(w, _stack.Root.Height);
+        // CenterScreen used the size from before this fit, which at 150% put the lower edge below the screen.
+        CenterToScreen();
     }
 
     /// <summary>

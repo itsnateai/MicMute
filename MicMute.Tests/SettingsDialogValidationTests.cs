@@ -72,4 +72,34 @@ public class SettingsDialogValidationTests
         Assert.IsFalse(message.Contains("Network paths"),
             $"Local missing path should NOT trigger network-paths message; got: {message}");
     }
+
+    [TestMethod]
+    public void Settings_OpensCenteredAtItsFinalSize()
+    {
+        // WinForms centers with the size the window has before OnLoad fits it to its content, so at
+        // 150% on a 1080p screen its lower edge opened below the screen.
+        int above = -1, below = -1;
+        System.Exception? failure = null;
+        var thread = new System.Threading.Thread(() =>
+        {
+            try
+            {
+                string ini = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"micmute-test-{System.Guid.NewGuid():N}.ini");
+                using var dialog = new SettingsDialog(new Config(ini), () => { });
+                _ = dialog.Handle; // never shown, so it can't take the focus from whoever is at the PC
+                typeof(SettingsDialog).GetMethod("OnLoad", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .Invoke(dialog, new object[] { System.EventArgs.Empty });
+                var area = System.Windows.Forms.Screen.FromControl(dialog).WorkingArea;
+                above = dialog.Top - area.Top;
+                below = area.Bottom - dialog.Bottom;
+            }
+            catch (System.Exception ex) { failure = ex; }
+        });
+        thread.SetApartmentState(System.Threading.ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        Assert.IsNull(failure, failure?.ToString());
+        Assert.IsTrue(above >= 0 && System.Math.Abs(above - below) <= 2,
+            $"The window must be centered at its final size: {above}px above it, {below}px below it.");
+    }
 }
