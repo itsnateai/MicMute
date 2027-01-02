@@ -592,6 +592,13 @@ internal sealed class SettingsDialog : Form
         Refresh();
         showCaptured = Refresh;
 
+        void Accept(string hotkey)
+        {
+            _fileRowTooltip.Hide(display);
+            setCaptured(hotkey);
+            Refresh();
+        }
+
         void EnterCapture()
         {
             if (captureMode) return;
@@ -607,6 +614,7 @@ internal sealed class SettingsDialog : Form
         void ExitCapture()
         {
             if (!captureMode) return;
+            _fileRowTooltip.Hide(display);
             captureMode = false;
             preCaptureValue = null;
             _capturingCancel = null;
@@ -617,6 +625,7 @@ internal sealed class SettingsDialog : Form
         void CancelCapture()
         {
             if (!captureMode) return;
+            _fileRowTooltip.Hide(display);
             if (preCaptureValue != null) setCaptured(preCaptureValue);
             captureMode = false;
             preCaptureValue = null;
@@ -628,13 +637,15 @@ internal sealed class SettingsDialog : Form
 
         // Shared rejection animation for bindings that only work in Push-to-Talk
         // mode (single keys and mouse buttons). Briefly tints the cell red with
-        // a message, then restores it. Routing both the keyboard and mouse reject
+        // a message, then restores it, and explains below the box. Routing both the keyboard and mouse reject
         // paths through one helper keeps a single, leak-safe timer lifecycle
         // (stop → untrack → dispose) instead of duplicating it per input type.
-        void RejectNeedsPtt()
+        void RejectNeedsPtt(string message, string explanation)
         {
             display.BackColor = UiTokens.ErrorTint;
-            display.Text = "Push-to-Talk only"; // the box is narrow: a longer text is cut off
+            display.ForeColor = Theme.FgColor;
+            display.Text = message; // the box is narrow: a longer text is cut off
+            _fileRowTooltip.Show(explanation, display, 0, display.Height, 8000);
             // Cancel any in-flight rejection animation on THIS cell before starting
             // a new one (rapid mashing otherwise stacks ticking timers).
             if (rowRejectTimer != null)
@@ -675,6 +686,14 @@ internal sealed class SettingsDialog : Form
         display.Click += (_, _) => EnterCapture();
         display.Enter += (_, _) => EnterCapture();
         display.Leave += (_, _) => ExitCapture();
+        // Win+L takes the focus without a Leave, and the keys coming up are never seen.
+        display.LostFocus += (_, _) => Refresh();
+        display.KeyUp += (_, e) =>
+        {
+            // Let go of Ctrl without pressing a key: "Ctrl+…" goes away again.
+            if (captureMode && e.KeyCode is Keys.ControlKey or Keys.ShiftKey or Keys.Menu or Keys.LWin or Keys.RWin)
+                Refresh();
+        };
 
         display.KeyDown += (s, e) =>
         {
@@ -704,13 +723,23 @@ internal sealed class SettingsDialog : Form
             }
 
             bool bare = bareKeysAllowed();
+            string prefix = "";
+            if (e.Modifiers.HasFlag(Keys.Control)) prefix += "^";
+            if (e.Modifiers.HasFlag(Keys.Alt)) prefix += "!";
+            if (e.Modifiers.HasFlag(Keys.Shift)) prefix += "+";
+            if ((NativeMethods.GetAsyncKeyState(0x5B) & 0x8000) != 0 ||
+                (NativeMethods.GetAsyncKeyState(0x5C) & 0x8000) != 0)
+                prefix = "#" + prefix;
 
             // Bare modifier-only press (RCtrl alone, LShift alone, etc.)
             if (e.KeyCode is Keys.ControlKey or Keys.ShiftKey or Keys.Menu or Keys.LWin or Keys.RWin)
             {
                 if (!bare)
                 {
-                    RejectNeedsPtt();
+                    // The start of a combo: show that it waits for the key.
+                    display.Text = Config.HotkeyToReadable(prefix + "…");
+                    display.BackColor = UiTokens.FocusYellow;
+                    display.ForeColor = Theme.FgColor;
                     return;
                 }
                 const int VK_RSHIFT = 0xA1, VK_RCONTROL = 0xA3, VK_RMENU = 0xA5;
@@ -725,33 +754,24 @@ internal sealed class SettingsDialog : Form
                 else if (e.KeyCode == Keys.RWin) side = "RWin";
 
                 if (side != null)
-                {
-                    setCaptured(side);
-                    Refresh();
-                }
+                    Accept(side);
                 return;
             }
 
-            // Regular combo — build AHK prefix from modifiers + key name.
-            string prefix = "";
-            if (e.Modifiers.HasFlag(Keys.Control)) prefix += "^";
-            if (e.Modifiers.HasFlag(Keys.Alt)) prefix += "!";
-            if (e.Modifiers.HasFlag(Keys.Shift)) prefix += "+";
-            if ((NativeMethods.GetAsyncKeyState(0x5B) & 0x8000) != 0 ||
-                (NativeMethods.GetAsyncKeyState(0x5C) & 0x8000) != 0)
-                prefix = "#" + prefix;
-
+            // Regular combo.
             string keyName = Config.KeyCodeToName(e.KeyCode);
             if (string.IsNullOrEmpty(keyName)) return;
 
             // A single key, other than F1-F24: refused here like a mouse button, not by a popup on Save.
             if (!Config.ParseHotkey(prefix + keyName, out _, out _, allowBare: bare))
             {
-                RejectNeedsPtt();
+                RejectNeedsPtt("Add Ctrl+Shift",
+                    "Hold Ctrl and Shift, then press the key: " + Config.HotkeyToReadable("^+" + keyName) + "\n" +
+                    "On its own, this key would stop working in your other apps.\n" +
+                    "Only Push-to-Talk can use a single key.");
                 return;
             }
-            setCaptured(prefix + keyName);
-            Refresh();
+            Accept(prefix + keyName);
         };
 
         // Mouse side buttons (and middle-click) as Push-to-Talk bindings. Only
@@ -774,11 +794,12 @@ internal sealed class SettingsDialog : Form
             // mirroring the bare-modifier rule.
             if (!bareKeysAllowed())
             {
-                RejectNeedsPtt();
+                RejectNeedsPtt("Push-to-Talk only",
+                    "Mouse buttons only work for Push-to-Talk.\n" +
+                    "Here, hold Ctrl and Shift and press a key, like Ctrl+Shift+M.");
                 return;
             }
-            setCaptured(name);
-            Refresh();
+            Accept(name);
         };
 
         btnClear.Click += (_, _) =>

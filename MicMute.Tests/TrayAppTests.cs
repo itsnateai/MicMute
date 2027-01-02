@@ -1396,6 +1396,43 @@ public class TrayAppTests
     });
 
     [TestMethod]
+    public void TheHotkeyBoxTeachesWhatToPress() => Run("Mode=toggle", app =>
+    {
+        app.OpenSettings();
+        var box = app.HotkeyBox("Toggle Mute");
+        string before = box.Text;
+        var tips = (ToolTip)typeof(SettingsDialog).GetField("_fileRowTooltip", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(app.Dialog)!;
+        string hover = tips.GetToolTip(box)!;
+        void Down(Keys keys) => App.Raise(box, "OnKeyDown", new KeyEventArgs(keys));
+        void Up(Keys keys) => App.Raise(box, "OnKeyUp", new KeyEventArgs(keys));
+        App.Raise(box, "OnClick", EventArgs.Empty);
+
+        Down(Keys.ControlKey | Keys.Control); // the start of a combo is no mistake
+        Assert.AreEqual("Ctrl+…", box.Text);
+        Assert.AreNotEqual(UiTokens.ErrorTint, box.BackColor);
+        Down(Keys.ShiftKey | Keys.Control | Keys.Shift);
+        Assert.AreEqual("Ctrl+Shift+…", box.Text);
+        Up(Keys.ShiftKey | Keys.Control);
+        Up(Keys.ControlKey);
+        Assert.AreEqual(before, box.Text, "let go without a key");
+        Down(Keys.ControlKey | Keys.Control);
+        App.Raise(box, "OnLostFocus", EventArgs.Empty); // the PC was locked: the key coming up is never seen
+        Assert.AreEqual(before, box.Text);
+
+        Down(Keys.V);
+        Up(Keys.V);
+        Assert.AreEqual("Add Ctrl+Shift", box.Text);
+        StringAssert.Contains(tips.GetToolTip(box), "Ctrl+Shift+V", "with the key that was pressed");
+        App.Raise(box, "OnMouseDown", new MouseEventArgs(MouseButtons.Middle, 1, 5, 5, 0));
+        Assert.AreEqual("Push-to-Talk only", box.Text);
+        StringAssert.Contains(tips.GetToolTip(box), "Mouse buttons");
+
+        Down(Keys.V | Keys.Control | Keys.Shift);
+        Assert.AreEqual("Ctrl+Shift+V", box.Text);
+        Assert.AreEqual(hover, tips.GetToolTip(box), "the explanation goes away");
+    });
+
+    [TestMethod]
     public void SwitchingModeWhileRecordingDoesNotMixUpTheHotkeys() => Run("Mode=push-to-talk", app =>
     {
         string toggle = Config.HotkeyToReadable(app.Settings.Hotkey);

@@ -12,7 +12,7 @@ All notable changes to MicMute are documented here.
 ### Fixed
 - **A single key set for Push-to-Talk stays that key.** Right Ctrl, Caps Lock or a letter on its own turned into Ctrl+Shift plus that key the next time MicMute started. If that happened to yours, set it once more in Settings.
 - **Settings stays open when a hotkey is refused.** Save showed the warning and then closed the window anyway, so everything you had changed was lost.
-- **Keys that only work in Push-to-Talk are refused right in the box.** In Toggle mode, a single key like Caps Lock was accepted and only refused when you pressed Save. Now it gets the same "Push-to-Talk only" message as a mouse button.
+- **Keys that only work in Push-to-Talk are refused right in the box.** In Toggle mode, a single key like Caps Lock was accepted and only refused when you pressed Save. Now the box says so at once, as it does for a mouse button, and explains what to press instead. Holding Ctrl or Shift no longer counts as a mistake: the box shows `Ctrl+…` while it waits for the key.
 
 ## [2.5.0] - 2027-01-02
 

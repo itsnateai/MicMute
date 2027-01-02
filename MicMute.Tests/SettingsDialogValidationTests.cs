@@ -218,15 +218,13 @@ public class SettingsDialogValidationTests
     });
 
     [TestMethod]
-    [DataRow("Toggle Mute", System.Windows.Forms.Keys.None)] // a mouse button
-    [DataRow("Toggle Mute", System.Windows.Forms.Keys.ControlKey)]
-    [DataRow("Toggle Mute", System.Windows.Forms.Keys.CapsLock)]
-    [DataRow("Toggle Mute", System.Windows.Forms.Keys.V)]
-    [DataRow("Deafen Mute", System.Windows.Forms.Keys.None)]
-    [DataRow("Deafen Mute", System.Windows.Forms.Keys.ControlKey)]
-    [DataRow("Deafen Mute", System.Windows.Forms.Keys.CapsLock)]
-    [DataRow("Deafen Mute", System.Windows.Forms.Keys.V)]
-    public void HotkeyBox_RefusalFitsInTheBox(string cell, System.Windows.Forms.Keys key)
+    [DataRow("Toggle Mute", System.Windows.Forms.Keys.None, "Push-to-Talk only")] // a mouse button
+    [DataRow("Toggle Mute", System.Windows.Forms.Keys.CapsLock, "Add Ctrl+Shift")]
+    [DataRow("Toggle Mute", System.Windows.Forms.Keys.V, "Add Ctrl+Shift")]
+    [DataRow("Deafen Mute", System.Windows.Forms.Keys.None, "Push-to-Talk only")]
+    [DataRow("Deafen Mute", System.Windows.Forms.Keys.CapsLock, "Add Ctrl+Shift")]
+    [DataRow("Deafen Mute", System.Windows.Forms.Keys.V, "Add Ctrl+Shift")]
+    public void HotkeyBox_RefusalFitsInTheBox(string cell, System.Windows.Forms.Keys key, string message)
     {
         // The box is narrow and a TextBox cuts off what doesn't fit, so a long refusal can't be read.
         string shown = "", before = "", after = "";
@@ -257,7 +255,8 @@ public class SettingsDialogValidationTests
                 }
 
                 shown = box.Text;
-                Assert.AreEqual("Push-to-Talk only", shown);
+                Assert.AreEqual(message, shown);
+                Assert.AreEqual(Theme.FgColor, box.ForeColor, "not in the grey of (not set)");
                 textWidth = System.Windows.Forms.TextRenderer.MeasureText(shown, box.Font, System.Drawing.Size.Empty,
                     System.Windows.Forms.TextFormatFlags.NoPadding | System.Windows.Forms.TextFormatFlags.SingleLine).Width;
                 boxWidth = box.ClientSize.Width;
