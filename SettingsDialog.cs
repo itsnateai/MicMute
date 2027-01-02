@@ -32,7 +32,14 @@ internal sealed class SettingsDialog : Form
     // Hotkeys — captured values update via the compact-cell helper.
     private readonly ComboBox _ddlMode;
     private const string PttLabel = "Push to Talk", ToggleLabel = "Toggle Mute";
-    private string _capturedMainHK = "";
+    private string _capturedToggleHK = "";
+    private string _capturedPttHK = "";
+    /// <summary>The hotkey of the mode picked in the dropdown.</summary>
+    private string CapturedMainHK
+    {
+        get => PttSelected ? _capturedPttHK : _capturedToggleHK;
+        set { if (PttSelected) _capturedPttHK = value; else _capturedToggleHK = value; }
+    }
     private string _capturedDeafenHK = "";
     // Cached "use it anyway" confirmations — set by ValidateHotkeysBeforeApply,
     // committed to _config by ApplySettings. Prevents re-warning the user on
@@ -102,7 +109,8 @@ internal sealed class SettingsDialog : Form
         var stack = _stack;
 
         // ── Hotkeys (two compact cells side by side) ──
-        _capturedMainHK = config.Hotkey;
+        _capturedToggleHK = config.ToggleHotkey;
+        _capturedPttHK = config.PttHotkey;
         _capturedDeafenHK = config.DeafenHotkey;
         var hotkeys = stack.NewSection("Hotkeys");
         // The mode decides what the first hotkey does and which keys it accepts, so it comes first.
@@ -110,15 +118,21 @@ internal sealed class SettingsDialog : Form
         hotkeys.EdgeRow(
             new Label { Text = "Mode:", AutoSize = true, ForeColor = Theme.FgColor, Margin = new Padding(0, 4, 0, 0) },
             modeWrap);
-        var mainCell = BuildHotkeyCell(ToggleLabel, () => _capturedMainHK, v => _capturedMainHK = v,
-            bareKeysAllowed: () => PttSelected);
-        var mainLabel = mainCell.Controls.OfType<Label>().First();
-        _ddlMode.SelectedIndexChanged += (_, _) => mainLabel.Text = MainHotkeyName;
         ShowMode(config.Mode);
+        var mainCell = BuildHotkeyCell(MainHotkeyName, () => CapturedMainHK, v => CapturedMainHK = v,
+            bareKeysAllowed: () => PttSelected, out var showMainHotkey);
+        var mainLabel = mainCell.Controls.OfType<Label>().First();
+        _ddlMode.SelectedIndexChanged += (_, _) =>
+        {
+            // Stop recording first: Escape would otherwise put this mode's hotkey into the other one.
+            _capturingCommit?.Invoke();
+            mainLabel.Text = MainHotkeyName;
+            showMainHotkey();
+        };
         hotkeys.Grid2(
             mainCell,
             BuildHotkeyCell("Deafen Mute", () => _capturedDeafenHK, v => _capturedDeafenHK = v,
-                bareKeysAllowed: () => false));
+                bareKeysAllowed: () => false, out _));
         hotkeys.Hint("Deafen: mutes your mic AND your speakers at the same time.");
 
         // ── Behavior ──
@@ -365,7 +379,8 @@ internal sealed class SettingsDialog : Form
 
         // Hotkeys — committed post-validation. ValidateHotkeysBeforeApply ran at the
         // very top (atomic-commit guarantee); pending sentinels carry its ack state.
-        _config.Hotkey = _capturedMainHK;
+        _config.ToggleHotkey = _capturedToggleHK;
+        _config.PttHotkey = _capturedPttHK;
         _config.DeafenHotkey = _capturedDeafenHK;
         if (_pendingAckedMainHk != null) _config.AckedMainHkConflict = _pendingAckedMainHk;
         if (_pendingAckedDeafenHk != null) _config.AckedDeafenHkConflict = _pendingAckedDeafenHk;
@@ -404,6 +419,7 @@ internal sealed class SettingsDialog : Form
     private bool ValidateHotkeysBeforeApply()
     {
         bool pttMode = PttSelected;
+        string mainHK = CapturedMainHK;
 
         // Reset the pending-ack sentinels at the top of every Validate run so a stale
         // value can't survive across Apply attempts when the user reverts a captured
@@ -413,11 +429,11 @@ internal sealed class SettingsDialog : Form
         _pendingAckedDeafenHk = null;
 
         // Parse check — reject invalid combos up front.
-        if (!string.IsNullOrEmpty(_capturedMainHK) &&
-            !Config.ParseHotkey(_capturedMainHK, out uint mMods, out uint mVk, allowBare: pttMode))
+        if (!string.IsNullOrEmpty(mainHK) &&
+            !Config.ParseHotkey(mainHK, out uint mMods, out uint mVk, allowBare: pttMode))
         {
             MessageBox.Show(this,
-                MainHotkeyName + " hotkey \"" + Config.HotkeyToReadable(_capturedMainHK) + "\" isn’t a valid binding.\n\n" +
+                MainHotkeyName + " hotkey \"" + Config.HotkeyToReadable(mainHK) + "\" isn’t a valid binding.\n\n" +
                 (pttMode
                     ? "In Push-to-Talk mode, bare keys are allowed only if they’re modifiers (LCtrl, RShift, etc.) or function keys."
                     : "Mouse buttons and single keys don’t work in Toggle mode — add at least one of Ctrl, Alt, Shift, or Win to a key, or switch to Push-to-Talk."),
@@ -438,14 +454,14 @@ internal sealed class SettingsDialog : Form
 
         // Duplicate check — same combo on both hotkeys silently fights at registration.
         // Compare by parsed (mods, vk) so "^F1" and "ctrl+F1" count as the same binding.
-        if (!string.IsNullOrEmpty(_capturedMainHK) &&
+        if (!string.IsNullOrEmpty(mainHK) &&
             !string.IsNullOrEmpty(_capturedDeafenHK) &&
-            Config.ParseHotkey(_capturedMainHK, out uint dupMM, out uint dupMV, allowBare: pttMode) &&
+            Config.ParseHotkey(mainHK, out uint dupMM, out uint dupMV, allowBare: pttMode) &&
             Config.ParseHotkey(_capturedDeafenHK, out uint dupDM, out uint dupDV, allowBare: false) &&
             (dupMM & ~NativeMethods.MOD_NOREPEAT) == (dupDM & ~NativeMethods.MOD_NOREPEAT) && dupMV == dupDV)
         {
             MessageBox.Show(this,
-                MainHotkeyName + " and Deafen are both set to \"" + Config.HotkeyToReadable(_capturedMainHK) + "\".\n\n" +
+                MainHotkeyName + " and Deafen are both set to \"" + Config.HotkeyToReadable(mainHK) + "\".\n\n" +
                 "Windows can’t route one key press to two different actions — pick a different combo for one of them.",
                 "MicMute — Duplicate hotkey",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -458,11 +474,11 @@ internal sealed class SettingsDialog : Form
         // Self-conflict guard: skip the probe when the combo matches the one TrayApp
         // already owns (RegisterHotKey is unique per (mod, vk) per process — a second
         // call would fail and produce a false "claimed by another app" warning).
-        bool mainUnchanged = _capturedMainHK.Equals(_config.Hotkey, StringComparison.OrdinalIgnoreCase);
+        bool mainUnchanged = mainHK.Equals(_config.Hotkey, StringComparison.OrdinalIgnoreCase);
         bool deafenUnchanged = _capturedDeafenHK.Equals(_config.DeafenHotkey, StringComparison.OrdinalIgnoreCase);
         if (!mainUnchanged &&
-            !string.IsNullOrEmpty(_capturedMainHK) &&
-            Config.ParseHotkey(_capturedMainHK, out uint probeMMods, out uint probeMVk, allowBare: pttMode))
+            !string.IsNullOrEmpty(mainHK) &&
+            Config.ParseHotkey(mainHK, out uint probeMMods, out uint probeMVk, allowBare: pttMode))
         {
             bool ok = false;
             try   { ok = NativeMethods.RegisterHotKey(Handle, PROBE_ID_MAIN, probeMMods, probeMVk); }
@@ -472,22 +488,22 @@ internal sealed class SettingsDialog : Form
                 // Probe succeeded — clear any stale ack so a future real conflict re-warns.
                 _pendingAckedMainHk = "";
             }
-            else if (_capturedMainHK.Equals(_config.AckedMainHkConflict, StringComparison.OrdinalIgnoreCase))
+            else if (mainHK.Equals(_config.AckedMainHkConflict, StringComparison.OrdinalIgnoreCase))
             {
                 // User already confirmed "use it anyway" for this exact combo; stay silent.
-                _pendingAckedMainHk = _capturedMainHK;
+                _pendingAckedMainHk = mainHK;
             }
             else
             {
                 var res = MessageBox.Show(this,
-                    MainHotkeyName + " hotkey \"" + Config.HotkeyToReadable(_capturedMainHK) + "\" appears to be claimed by another app " +
+                    MainHotkeyName + " hotkey \"" + Config.HotkeyToReadable(mainHK) + "\" appears to be claimed by another app " +
                     "(detected via RegisterHotKey probe).\n\n" +
                     "Note: apps using low-level keyboard hooks (e.g. Discord PTT, PowerToys) won’t be detected by this probe.\n\n" +
                     "MicMute may lose the race, or both apps may fire at once. Use it anyway?",
                     "MicMute — Hotkey conflict",
                     MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
                 if (res != DialogResult.Yes) return false;
-                _pendingAckedMainHk = _capturedMainHK;
+                _pendingAckedMainHk = mainHK;
             }
         }
         if (!deafenUnchanged &&
@@ -520,12 +536,13 @@ internal sealed class SettingsDialog : Form
 
         // Risky-key check — only for the Toggle hotkey in PTT mode (bare letters, Space,
         // common Ctrl-shortcuts that fire during normal typing).
-        if (pttMode && !string.IsNullOrEmpty(_capturedMainHK) &&
-            Config.ParseHotkey(_capturedMainHK, out uint riskMods, out uint riskVk, allowBare: true) &&
+        // Also when it was set here but Toggle is picked now: the tray menu can switch to it unasked.
+        if ((pttMode || _capturedPttHK != _config.PttHotkey) && !string.IsNullOrEmpty(_capturedPttHK) &&
+            Config.ParseHotkey(_capturedPttHK, out uint riskMods, out uint riskVk, allowBare: true) &&
             Config.IsRiskyHotkey(riskMods, riskVk))
         {
             var res = MessageBox.Show(this,
-                "\"" + Config.HotkeyToReadable(_capturedMainHK) + "\" is a key you’ll press during normal use.\n\n" +
+                "\"" + Config.HotkeyToReadable(_capturedPttHK) + "\" is a key you’ll press during normal use.\n\n" +
                 "In Push-to-Talk mode, your mic will open every time you press it — in every app, not just voice chat. Use it anyway?",
                 "MicMute — Risky PTT key",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
@@ -545,7 +562,8 @@ internal sealed class SettingsDialog : Form
         string labelText,
         Func<string> getCaptured,
         Action<string> setCaptured,
-        Func<bool> bareKeysAllowed)
+        Func<bool> bareKeysAllowed,
+        out Action showCaptured)
     {
         var display = Fields.Display();
         var btnClear = Fields.Icon("×");
@@ -572,6 +590,7 @@ internal sealed class SettingsDialog : Form
             btnClear.Enabled = !empty;
         }
         Refresh();
+        showCaptured = Refresh;
 
         void EnterCapture()
         {

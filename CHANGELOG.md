@@ -6,7 +6,11 @@ All notable changes to MicMute are documented here.
 
 ## [2.5.1] - 2027-01-02
 
+### Added
+- **Each mode remembers its own hotkey.** Toggle can keep `Win+Ctrl+Shift+A` while Push-to-Talk uses a mouse button, and the Settings box shows the right one as you switch. Your current hotkey stays as it is in both modes. Only if it can't work in Toggle mode (a mouse button or a single key) does Toggle start with the default.
+
 ### Fixed
+- **A single key set for Push-to-Talk stays that key.** Right Ctrl, Caps Lock or a letter on its own turned into Ctrl+Shift plus that key the next time MicMute started. If that happened to yours, set it once more in Settings.
 - **Settings stays open when a hotkey is refused.** Save showed the warning and then closed the window anyway, so everything you had changed was lost.
 
 ## [2.5.0] - 2027-01-02

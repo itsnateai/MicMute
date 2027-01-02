@@ -157,7 +157,7 @@ public class SettingsDialogValidationTests
 
             Assert.IsTrue((bool)typeof(SettingsDialog).GetMethod("ValidateHotkeysBeforeApply", AnyInstance)!.Invoke(dialog, null)!,
                 "Save must accept it");
-            config.Hotkey = (string)typeof(SettingsDialog).GetField("_capturedMainHK", AnyInstance)!.GetValue(dialog)!;
+            config.Hotkey = (string)typeof(SettingsDialog).GetProperty("CapturedMainHK", AnyInstance)!.GetValue(dialog)!;
         });
 
         string path = (string)typeof(Config).GetField("_iniPath", AnyInstance)!.GetValue(config)!;

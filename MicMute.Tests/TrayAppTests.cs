@@ -1308,7 +1308,9 @@ public class TrayAppTests
     [TestMethod]
     public void LeavingPushToTalkSaysThatAMouseButtonStopsWorking() => Run("Mode=push-to-talk", app =>
     {
-        app.Settings.Hotkey = "XButton1";
+        app.SwitchMode("toggle");
+        app.Settings.Hotkey = "XButton1"; // only possible by editing the file
+        app.SwitchMode("push-to-talk");
         app.SwitchMode("toggle");
         StringAssert.Contains(app.Bubble, "Mouse buttons only work in Push-to-Talk mode");
     });
@@ -1353,28 +1355,84 @@ public class TrayAppTests
     private static extern bool PostMessage(nint window, int message, nint w, nint l);
 
     [TestMethod]
-    public void SaveKeepsSettingsOpenWhenTheHotkeyIsRefused() => Run("Mode=push-to-talk", app =>
+    public void EachModeKeepsItsOwnHotkey() => Run("Mode=toggle", app =>
     {
+        string toggle = app.Settings.Hotkey;
+        app.SwitchMode("push-to-talk");
         app.Settings.Hotkey = "MButton";
+        app.SwitchMode("toggle");
+        Assert.AreEqual(toggle, app.Settings.Hotkey);
+        Assert.IsFalse(app.HotkeyPolling);
+        Assert.AreEqual("Mode: Toggle", app.Bubble, "no complaint about the mouse button");
+        app.SwitchMode("push-to-talk");
+        Assert.AreEqual("MButton", app.Settings.Hotkey);
+        Assert.IsTrue(app.HotkeyPolling);
+    });
+
+    [TestMethod]
+    public void TheHotkeyBoxFollowsTheModeInSettings() => Run("Mode=toggle", app =>
+    {
+        app.OpenSettings();
+        string toggle = app.HotkeyBox("Toggle Mute").Text;
+        app.ModeBox.SelectedItem = "Push-to-Talk";
+        var box = app.HotkeyBox("Push to Talk");
+        Assert.AreEqual(toggle, box.Text, "the same until another one is set");
+        App.Raise(box, "OnClick", EventArgs.Empty);
+        App.Raise(box, "OnMouseDown", new MouseEventArgs(MouseButtons.Middle, 1, 5, 5, 0));
+        string talk = box.Text;
+        Assert.AreNotEqual(toggle, talk);
+        app.ModeBox.SelectedItem = "Toggle";
+        Assert.AreEqual(toggle, box.Text);
+        app.ModeBox.SelectedItem = "Push-to-Talk";
+        Assert.AreEqual(talk, box.Text);
+
+        app.ModeBox.SelectedItem = "Toggle";
+        app.ApplySettings();
+        var saved = new Config((string)typeof(Config).GetField("_iniPath", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(app.Settings)!);
+        saved.Load();
+        Assert.AreEqual(toggle, Config.HotkeyToReadable(saved.Hotkey));
+        saved.Mode = "push-to-talk";
+        Assert.AreEqual("MButton", saved.Hotkey, "set in the same visit, so it is saved too");
+    });
+
+    [TestMethod]
+    public void SwitchingModeWhileRecordingDoesNotMixUpTheHotkeys() => Run("Mode=push-to-talk", app =>
+    {
+        string toggle = Config.HotkeyToReadable(app.Settings.Hotkey);
+        app.Settings.Hotkey = "MButton";
+        app.OpenSettings();
+        var box = app.HotkeyBox("Push to Talk");
+        app.Dialog.ActiveControl = box; // recording
+        Assert.IsTrue(app.Recording);
+        app.SwitchMode("toggle"); // from the tray
+        Assert.IsFalse(app.Recording);
+        Assert.AreEqual(toggle, box.Text);
+    });
+
+    [TestMethod]
+    public void SaveKeepsSettingsOpenWhenTheHotkeyIsRefused() => Run("Mode=toggle", app =>
+    {
         app.OpenSettings();
         var settings = app.Dialog;
         bool warned = false;
         using var clickOk = new System.Windows.Forms.Timer { Interval = 50 };
         clickOk.Tick += (_, _) =>
         {
-            nint warning = FindWindow("#32770", "MicMute — Invalid hotkey");
+            nint warning = FindWindow("#32770", "MicMute — Duplicate hotkey");
             if (warning != 0) { warned = true; PostMessage(warning, 0x0010 /*WM_CLOSE*/, 0, 0); }
         };
         clickOk.Start();
 
-        app.ModeBox.SelectedItem = "Toggle"; // a mouse button can't work there
+        var deafen = typeof(SettingsDialog).GetField("_capturedDeafenHK", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        deafen.SetValue(settings, app.Settings.Hotkey); // the same key for two things
+        app.ModeBox.SelectedItem = "Push-to-Talk";
         app.Click("Save");
         Assert.IsTrue(warned);
         Assert.IsTrue(!settings.IsDisposed && settings.Visible, "the rest of what was changed is lost");
-        Assert.AreEqual("Toggle", app.ModeBox.SelectedItem);
-        Assert.AreEqual("push-to-talk MButton", app.Settings.Mode + " " + app.Settings.Hotkey, "nothing is saved yet");
+        Assert.AreEqual("Push-to-Talk", app.ModeBox.SelectedItem);
+        Assert.AreEqual("toggle", app.Settings.Mode, "nothing is saved yet");
 
-        app.ModeBox.SelectedItem = "Push-to-Talk";
+        deafen.SetValue(settings, "");
         app.Click("Save");
         Assert.IsTrue(settings.IsDisposed, "a save that works still closes it");
     });

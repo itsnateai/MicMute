@@ -71,7 +71,7 @@ Mic mode On Startup: Controls what happens to your mic when MicMute starts:
 
 ——— HOTKEYS —————————————————————
 
-Set your Toggle Mute and Deafen hotkeys in the Settings window — click the field, press the combo.
+Set your Toggle Mute and Deafen hotkeys in the Settings window — click the field, press the combo. Toggle and Push-to-Talk each remember their own hotkey.
 
 Both support Windows key combinations (like Win+Shift+D). The INI stores combos in shorthand:
   # = Win,  ^ = Ctrl,  ! = Alt,  + = Shift

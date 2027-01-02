@@ -13,7 +13,16 @@ internal sealed class Config
     public static readonly string Version = typeof(Config).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
 
     // Settings with defaults
-    public string Hotkey = "#^+a";
+    private const string DefaultHotkey = "#^+a";
+    // One for each mode: a mouse button set for Push-to-Talk can't work in Toggle mode.
+    public string ToggleHotkey = DefaultHotkey;
+    public string PttHotkey = DefaultHotkey;
+    /// <summary>The main hotkey of the current mode.</summary>
+    public string Hotkey
+    {
+        get => Mode == "push-to-talk" ? PttHotkey : ToggleHotkey;
+        set { if (Mode == "push-to-talk") PttHotkey = value; else ToggleHotkey = value; }
+    }
     public bool SoundFeedback = false;
     public int SoundVolume = 50; // percent
     public string Mode = "toggle"; // "toggle" or "push-to-talk"
@@ -161,6 +170,27 @@ internal sealed class Config
         return appDataPath;
     }
 
+    private void LoadMainHotkeys()
+    {
+        const string notThere = "?";
+        string hotkey = ReadIni("Hotkey", DefaultHotkey);
+        string pttHotkey = ReadIni("PttHotkey", notThere);
+        if (pttHotkey != notThere)
+        {
+            ToggleHotkey = MigrateLegacyHotkey(hotkey);
+            PttHotkey = pttHotkey; // a single key is fine here
+            return;
+        }
+
+        // Up to 2.5.0 one hotkey served both modes, so both keep it. If it only works in
+        // Push-to-Talk (a mouse button or a single key), Toggle mode gets the default.
+        bool onlyForPtt = !ParseHotkey(hotkey, out _, out _) &&
+            ParseHotkey(hotkey, out _, out _, allowBare: true) &&
+            (Mode == "push-to-talk" || IsMouseHotkey(hotkey));
+        PttHotkey = onlyForPtt ? hotkey : MigrateLegacyHotkey(hotkey);
+        ToggleHotkey = onlyForPtt ? DefaultHotkey : PttHotkey;
+    }
+
     public void Load()
     {
         if (!File.Exists(_iniPath))
@@ -169,7 +199,6 @@ internal sealed class Config
         SweepOrphanTmps();
         FixEncoding();
 
-        Hotkey = MigrateLegacyHotkey(ReadIni("Hotkey", Hotkey));
         SoundFeedback = ReadIni("SoundFeedback", "0") == "1";
         string rawVolume = ReadIni("SoundVolume", SoundVolume.ToString());
         if (int.TryParse(rawVolume, out int volume))
@@ -184,6 +213,7 @@ internal sealed class Config
             Log.Warn($"Config: Mode value '{rawMode}' invalid, using 'toggle'");
             Mode = "toggle";
         }
+        LoadMainHotkeys();
         DeviceId = ReadIni("DeviceId", "").Trim();
         IconMuted = SanitizePath(ReadIni("IconMuted", "").Trim());
         IconActive = SanitizePath(ReadIni("IconActive", "").Trim());
@@ -290,7 +320,8 @@ internal sealed class Config
     {
         var sb = new StringBuilder();
         sb.AppendLine("[General]");
-        sb.AppendLine("Hotkey=" + Hotkey);
+        sb.AppendLine("Hotkey=" + ToggleHotkey);
+        sb.AppendLine("PttHotkey=" + PttHotkey);
         sb.AppendLine("SoundFeedback=" + (SoundFeedback ? "1" : "0"));
         sb.AppendLine("SoundVolume=" + SoundVolume.ToString());
         sb.AppendLine("Mode=" + Mode);

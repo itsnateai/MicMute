@@ -106,6 +106,7 @@ Settings are stored in `MicMute.ini` (auto-created next to the exe):
 ```ini
 [General]
 Hotkey=#^+a
+PttHotkey=#^+a
 SoundFeedback=0
 SoundVolume=50
 Mode=toggle
@@ -120,7 +121,8 @@ DeafenHotkey=
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `Hotkey` | `#^+a` | Main mute hotkey (`#`=Win, `^`=Ctrl, `!`=Alt, `+`=Shift) |
+| `Hotkey` | `#^+a` | Hotkey in Toggle mode (`#`=Win, `^`=Ctrl, `!`=Alt, `+`=Shift) |
+| `PttHotkey` | same as `Hotkey` | Hotkey in Push-to-Talk mode; can also be a single key or a mouse button |
 | `SoundFeedback` | `0` | Play tone on mute/unmute |
 | `SoundVolume` | `50` | Feedback volume in percent (5-100). Compressed .wav files, and files over 20 MB, play at their own volume |
 | `Mode` | `toggle` | `toggle` or `push-to-talk` |
