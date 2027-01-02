@@ -22,7 +22,7 @@ A lightweight system tray utility that lets you mute and unmute your microphone 
 - **On-screen display**: Floating dark bubble above the taskbar shows mute state, optionally for as long as you are muted
 - **Mute Lock**: Reverts external mute changes within about a second. Catches drive-by changes from meeting apps or OS sound settings.
 - **Idle auto-mute during calls**: Optionally mute your mic after a few idle minutes while a call app (Discord, Teams, Zoom, …) is using it. Warns 15 seconds first so you can move the mouse to stay live. Toggle mode only, off by default.
-- **Always-on status indicator**: A small mic icon or coloured dot that stays on top of other apps (games included) showing mute state. Click-through, never steals focus, and its position is saved per app so it dodges each game's HUD. Drag it via the tray menu or `Win+Ctrl+Shift+I`.
+- **Always-on status indicator**: A small mic icon or coloured dot that stays on top of other apps (games included) showing mute state. Click-through, never takes focus from your app, and its position is saved per app so it dodges each game's HUD. Drag it via the tray menu or `Win+Ctrl+Shift+I`.
 - **Mic source selection**: Follow the Windows default (including the separate default for calls), pick one microphone, or mute **all microphones** at once
 - **Sound feedback**: Audible tone on mute/unmute with adjustable volume (custom .wav support)
 - **Custom icons**: Replace default tray icons with your own .ico files
