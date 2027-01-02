@@ -13,7 +13,16 @@ internal sealed class Config
     public static readonly string Version = typeof(Config).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
 
     // Settings with defaults
-    public string Hotkey = "#^+a";
+    private const string DefaultHotkey = "#^+a";
+    // One for each mode: a mouse button set for Push-to-Talk can't work in Toggle mode.
+    public string ToggleHotkey = DefaultHotkey;
+    public string PttHotkey = "RCtrl"; // new installs only: LoadMainHotkeys keeps what an older file has
+    /// <summary>The main hotkey of the current mode.</summary>
+    public string Hotkey
+    {
+        get => Mode == "push-to-talk" ? PttHotkey : ToggleHotkey;
+        set { if (Mode == "push-to-talk") PttHotkey = value; else ToggleHotkey = value; }
+    }
     public bool SoundFeedback = false;
     public int SoundVolume = 50; // percent
     public string Mode = "toggle"; // "toggle" or "push-to-talk"
@@ -161,6 +170,29 @@ internal sealed class Config
         return appDataPath;
     }
 
+    private void LoadMainHotkeys()
+    {
+        const string notThere = "(not there)"; // no hotkey can be this
+        string hotkey = ReadIni("Hotkey", DefaultHotkey);
+        string pttHotkey = ReadIni("PttHotkey", notThere);
+        if (pttHotkey != notThere)
+        {
+            ToggleHotkey = MigrateLegacyHotkey(hotkey);
+            PttHotkey = pttHotkey; // a single key is fine here
+            return;
+        }
+
+        // Up to 2.5.0 one hotkey served both modes, so both keep it. If it only works in
+        // Push-to-Talk (a mouse button or a single key), Toggle mode gets the default,
+        // or none if Deafen already has that one.
+        bool onlyForPtt = !ParseHotkey(hotkey, out _, out _) &&
+            ParseHotkey(hotkey, out _, out _, allowBare: true);
+        bool defaultTaken = ParseHotkey(DeafenHotkey, out uint deafenMods, out uint deafenVk) &&
+            ParseHotkey(DefaultHotkey, out uint mods, out uint vk) && mods == deafenMods && vk == deafenVk;
+        PttHotkey = hotkey;
+        ToggleHotkey = !onlyForPtt ? hotkey : defaultTaken ? "" : DefaultHotkey;
+    }
+
     public void Load()
     {
         if (!File.Exists(_iniPath))
@@ -169,7 +201,6 @@ internal sealed class Config
         SweepOrphanTmps();
         FixEncoding();
 
-        Hotkey = MigrateLegacyHotkey(ReadIni("Hotkey", Hotkey));
         SoundFeedback = ReadIni("SoundFeedback", "0") == "1";
         string rawVolume = ReadIni("SoundVolume", SoundVolume.ToString());
         if (int.TryParse(rawVolume, out int volume))
@@ -198,6 +229,7 @@ internal sealed class Config
         else
             Log.Warn($"Config: OSD_Duration value '{rawOsdDur}' invalid, using default 800");
         DeafenHotkey = MigrateLegacyHotkey(ReadIni("DeafenHotkey", "").Trim());
+        LoadMainHotkeys(); // after Deafen: it looks at that one
         AckedMainHkConflict = ReadIni("AckedMainHkConflict", "").Trim();
         AckedDeafenHkConflict = ReadIni("AckedDeafenHkConflict", "").Trim();
         MiddleClickToggle = ReadIni("MiddleClickToggle", "1") == "1";
@@ -290,7 +322,8 @@ internal sealed class Config
     {
         var sb = new StringBuilder();
         sb.AppendLine("[General]");
-        sb.AppendLine("Hotkey=" + Hotkey);
+        sb.AppendLine("Hotkey=" + ToggleHotkey);
+        sb.AppendLine("PttHotkey=" + PttHotkey);
         sb.AppendLine("SoundFeedback=" + (SoundFeedback ? "1" : "0"));
         sb.AppendLine("SoundVolume=" + SoundVolume.ToString());
         sb.AppendLine("Mode=" + Mode);
@@ -484,14 +517,14 @@ internal sealed class Config
 
     private static string PrettifyKeyName(string key) => key.ToUpperInvariant() switch
     {
-        "LCTRL" or "LCONTROL" => "LCtrl",
-        "RCTRL" or "RCONTROL" => "RCtrl",
-        "LSHIFT" => "LShift",
-        "RSHIFT" => "RShift",
-        "LALT" or "LMENU" => "LAlt",
-        "RALT" or "RMENU" => "RAlt",
-        "LWIN" => "LWin",
-        "RWIN" => "RWin",
+        "LCTRL" or "LCONTROL" => "Left Ctrl",
+        "RCTRL" or "RCONTROL" => "Right Ctrl",
+        "LSHIFT" => "Left Shift",
+        "RSHIFT" => "Right Shift",
+        "LALT" or "LMENU" => "Left Alt",
+        "RALT" or "RMENU" => "Right Alt",
+        "LWIN" => "Left Win",
+        "RWIN" => "Right Win",
         "MBUTTON" => "Middle Click",
         "XBUTTON1" => "Mouse Back",
         "XBUTTON2" => "Mouse Forward",

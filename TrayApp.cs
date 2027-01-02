@@ -1219,7 +1219,9 @@ internal sealed class TrayApp : Form
         {
             // Mouse buttons only fire on the polling PTT path — point the user
             // there instead of the generic "invalid hotkey" message.
-            string msg = Config.IsMouseHotkey(_config.Hotkey)
+            string msg = string.IsNullOrEmpty(_config.Hotkey)
+                ? "No hotkey is set for " + (pttMode ? "Push-to-Talk" : "Toggle") + ".\nYou can pick one in Settings."
+                : Config.IsMouseHotkey(_config.Hotkey)
                 ? "Mouse buttons only work in Push-to-Talk mode.\n" +
                   "Switch back, or set a keyboard hotkey in Settings."
                 : "Invalid hotkey: " + _config.Hotkey + "\nFalling back to tray-only mode.";
@@ -1789,7 +1791,9 @@ internal sealed class TrayApp : Form
                 Log.Warn("Prep-mute for PTT mode switch failed; sync timer will reconcile");
         }
         // Before the two steps below: if one of them fails, its message must stay up.
-        ShowTimedTooltip("Mode: " + (newMode == "push-to-talk" ? "Push-to-Talk" : "Toggle"), 3000);
+        ShowTimedTooltip(newMode == "push-to-talk"
+            ? "Mode: Push-to-Talk\nHold " + Config.HotkeyToReadable(_config.PttHotkey) + " to talk"
+            : "Mode: Toggle", 3000);
         RegisterMainHotkey();
         BuildTrayMenu();
         _tooltipDirty = true;

@@ -22,7 +22,7 @@ A lightweight system tray utility that lets you mute and unmute your microphone 
 - **On-screen display**: Floating dark bubble above the taskbar shows mute state, optionally for as long as you are muted
 - **Mute Lock**: Reverts external mute changes within about a second. Catches drive-by changes from meeting apps or OS sound settings.
 - **Idle auto-mute during calls**: Optionally mute your mic after a few idle minutes while a call app (Discord, Teams, Zoom, …) is using it. Warns 15 seconds first so you can move the mouse to stay live. Toggle mode only, off by default.
-- **Always-on status indicator**: A small mic icon or coloured dot that stays on top of other apps (games included) showing mute state. Click-through, never steals focus, and its position is saved per app so it dodges each game's HUD. Drag it via the tray menu or `Win+Ctrl+Shift+I`.
+- **Always-on status indicator**: A small mic icon or coloured dot that stays on top of other apps (games included) showing mute state. Click-through, never takes focus from your app, and its position is saved per app so it dodges each game's HUD. Drag it via the tray menu or `Win+Ctrl+Shift+I`.
 - **Mic source selection**: Follow the Windows default (including the separate default for calls), pick one microphone, or mute **all microphones** at once
 - **Sound feedback**: Audible tone on mute/unmute with adjustable volume (custom .wav support)
 - **Custom icons**: Replace default tray icons with your own .ico files
@@ -83,7 +83,7 @@ Releases publish a `SHA256SUMS` file alongside the exe. The in-app **Update** bu
 
 **Toggle** (default): Press the hotkey to mute, press again to unmute. Left-click the tray for the same effect.
 
-**Push-to-Talk**: Hold the hotkey to unmute. Release to re-mute. Switch in Settings, from the tray menu, or by middle-clicking the icon. Push-to-Talk always starts muted at launch. Your talk key can be a keyboard key or a mouse button (side back/forward, or middle) — to set a mouse button, open Settings, set Mode to Push-to-Talk, click the Push to Talk box, and press the button.
+**Push-to-Talk**: Hold the hotkey to unmute. Release to re-mute. Switch in Settings, from the tray menu, or by middle-clicking the icon. Push-to-Talk always starts muted at launch. On a new install the talk key is Right Ctrl; if you updated, it is still the hotkey you had. It can be a keyboard key or a mouse button (side back/forward, or middle) — to set a mouse button, open Settings, set Mode to Push-to-Talk, click the Push to Talk box, and press the button.
 
 **Sticky PTT**: In Push-to-Talk mode, left-click the tray icon to unmute and pause the hotkey. A persistent indicator stays on screen until you left-click again to re-mute. Useful for holding the mic open during a long conversation without holding a key.
 
@@ -101,11 +101,12 @@ Right-click the tray icon for the full menu:
 
 ## Customization
 
-Settings are stored in `MicMute.ini` (auto-created next to the exe):
+Settings are stored in `MicMute.ini` (auto-created next to the exe). Exit MicMute before you edit it: the file is only read at startup, and saving settings overwrites it.
 
 ```ini
 [General]
 Hotkey=#^+a
+PttHotkey=RCtrl
 SoundFeedback=0
 SoundVolume=50
 Mode=toggle
@@ -120,7 +121,8 @@ DeafenHotkey=
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `Hotkey` | `#^+a` | Main mute hotkey (`#`=Win, `^`=Ctrl, `!`=Alt, `+`=Shift) |
+| `Hotkey` | `#^+a` | Hotkey in Toggle mode (`#`=Win, `^`=Ctrl, `!`=Alt, `+`=Shift) |
+| `PttHotkey` | `RCtrl` | Hotkey in Push-to-Talk mode; can also be a single key or a mouse button. Updating from 2.5.0 or older keeps the hotkey you had |
 | `SoundFeedback` | `0` | Play tone on mute/unmute |
 | `SoundVolume` | `50` | Feedback volume in percent (5-100). Compressed .wav files, and files over 20 MB, play at their own volume |
 | `Mode` | `toggle` | `toggle` or `push-to-talk` |
@@ -135,7 +137,7 @@ DeafenHotkey=
 | `Indicator_Enabled` | `0` | Show the always-on status indicator |
 | `Indicator_ShowWhenLive` | `0` | Keep the indicator visible while the mic is live (not only when muted) |
 | `Indicator_Style` | `icon` | `icon` (mic icon) or `dot` (plain coloured dot) |
-| `Indicator_Size` | `18` | Indicator size in logical pixels (6-64) |
+| `Indicator_Size` | `18` | Indicator size in logical pixels: 6-64 for the dot, 24-64 for the icon (a lower number shows the icon at 24) |
 | `Indicator_EditHotkey` | `#^+i` | Hotkey to move/save the indicator (`Win+Ctrl+Shift+I`) |
 | `MiddleClickToggle` | `1` | Middle-click tray to switch modes |
 | `StartMuted` | `no` | `no`, `yes`, `unmuted`, or `last` |

@@ -157,7 +157,7 @@ public class SettingsDialogValidationTests
 
             Assert.IsTrue((bool)typeof(SettingsDialog).GetMethod("ValidateHotkeysBeforeApply", AnyInstance)!.Invoke(dialog, null)!,
                 "Save must accept it");
-            config.Hotkey = (string)typeof(SettingsDialog).GetField("_capturedMainHK", AnyInstance)!.GetValue(dialog)!;
+            config.Hotkey = (string)typeof(SettingsDialog).GetProperty("CapturedMainHK", AnyInstance)!.GetValue(dialog)!;
         });
 
         string path = (string)typeof(Config).GetField("_iniPath", AnyInstance)!.GetValue(config)!;
@@ -203,11 +203,28 @@ public class SettingsDialogValidationTests
     }
 
     [TestMethod]
-    [DataRow("Toggle Mute", true)]
-    [DataRow("Toggle Mute", false)]
-    [DataRow("Deafen Mute", true)]
-    [DataRow("Deafen Mute", false)]
-    public void HotkeyBox_RefusalFitsInTheBox(string cell, bool mouse)
+    [DataRow("toggle", System.Windows.Forms.Keys.Control | System.Windows.Forms.Keys.V, "^v")]
+    [DataRow("toggle", System.Windows.Forms.Keys.F9, "F9")]
+    [DataRow("push-to-talk", System.Windows.Forms.Keys.CapsLock, "CapsLock")]
+    [DataRow("push-to-talk", System.Windows.Forms.Keys.V, "v")]
+    public void TheHotkeyBoxTakesAKeyThatWorksInTheMode(string mode, System.Windows.Forms.Keys key, string saved) => WithDialog(NewConfig(mode), dialog =>
+    {
+        var box = Descendants(dialog).OfType<System.Windows.Forms.Label>().Single(l => l.Text == (mode == "toggle" ? "Toggle Mute" : "Push to Talk"))
+            .Parent!.Controls.OfType<System.Windows.Forms.TextBox>().Single();
+        typeof(System.Windows.Forms.Control).GetMethod("OnEnter", AnyInstance)!.Invoke(box, new object[] { System.EventArgs.Empty });
+        typeof(System.Windows.Forms.Control).GetMethod("OnKeyDown", AnyInstance)!.Invoke(box, new object[] { new System.Windows.Forms.KeyEventArgs(key) });
+        Assert.AreEqual(Config.HotkeyToReadable(saved), box.Text);
+        Assert.AreEqual(saved, typeof(SettingsDialog).GetProperty("CapturedMainHK", AnyInstance)!.GetValue(dialog));
+    });
+
+    [TestMethod]
+    [DataRow("Toggle Mute", System.Windows.Forms.Keys.None, "Push-to-Talk only")] // a mouse button
+    [DataRow("Toggle Mute", System.Windows.Forms.Keys.CapsLock, "Add Ctrl+Shift")]
+    [DataRow("Toggle Mute", System.Windows.Forms.Keys.V, "Add Ctrl+Shift")]
+    [DataRow("Deafen Mute", System.Windows.Forms.Keys.None, "Push-to-Talk only")]
+    [DataRow("Deafen Mute", System.Windows.Forms.Keys.CapsLock, "Add Ctrl+Shift")]
+    [DataRow("Deafen Mute", System.Windows.Forms.Keys.V, "Add Ctrl+Shift")]
+    public void HotkeyBox_RefusalFitsInTheBox(string cell, System.Windows.Forms.Keys key, string message)
     {
         // The box is narrow and a TextBox cuts off what doesn't fit, so a long refusal can't be read.
         string shown = "", before = "", after = "";
@@ -231,14 +248,15 @@ public class SettingsDialogValidationTests
                 Raise("OnEnter", System.EventArgs.Empty); // starts the capture
                 for (int press = 0; press < 2; press++) // the second one while the first message is still up
                 {
-                    if (mouse)
+                    if (key == System.Windows.Forms.Keys.None)
                         Raise("OnMouseDown", new System.Windows.Forms.MouseEventArgs(System.Windows.Forms.MouseButtons.XButton1, 1, 5, 5, 0));
                     else
-                        Raise("OnKeyDown", new System.Windows.Forms.KeyEventArgs(System.Windows.Forms.Keys.ControlKey));
+                        Raise("OnKeyDown", new System.Windows.Forms.KeyEventArgs(key));
                 }
 
                 shown = box.Text;
-                Assert.AreNotEqual(before, shown, "the press must be refused with a message");
+                Assert.AreEqual(message, shown);
+                Assert.AreEqual(Theme.FgColor, box.ForeColor, "not in the grey of (not set)");
                 textWidth = System.Windows.Forms.TextRenderer.MeasureText(shown, box.Font, System.Drawing.Size.Empty,
                     System.Windows.Forms.TextFormatFlags.NoPadding | System.Windows.Forms.TextFormatFlags.SingleLine).Width;
                 boxWidth = box.ClientSize.Width;

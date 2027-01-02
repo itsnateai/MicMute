@@ -37,7 +37,7 @@ Red tray icon = mic is muted
 
 Toggle (default): Press the hotkey once to mute, press again to unmute.
 
-Push-to-Talk: Hold the hotkey to unmute. Releasing it mutes you again. Useful for noisy environments where you only want to be heard while actively speaking. Your talk key can also be a mouse side button or the middle button: in Settings, set Mode to Push-to-Talk, then click the Push to Talk box and press the button.
+Push-to-Talk: Hold the hotkey to unmute. Releasing it mutes you again. Useful for noisy environments where you only want to be heard while actively speaking. On a new install the talk key is Right Ctrl. It can also be a mouse side button or the middle button: in Settings, set Mode to Push-to-Talk, then click the Push to Talk box and press the button.
 
 Switch modes in Settings or the tray menu (Mode → Toggle / Push-to-Talk), or enable ""Middle-click tray icon to toggle"" in Settings to quickly swap between them.
 
@@ -71,7 +71,7 @@ Mic mode On Startup: Controls what happens to your mic when MicMute starts:
 
 ——— HOTKEYS —————————————————————
 
-Set your Toggle Mute and Deafen hotkeys in the Settings window — click the field, press the combo.
+Set your Toggle Mute and Deafen hotkeys in the Settings window — click the field, press the combo. Toggle and Push-to-Talk each remember their own hotkey.
 
 Both support Windows key combinations (like Win+Shift+D). The INI stores combos in shorthand:
   # = Win,  ^ = Ctrl,  ! = Alt,  + = Shift
