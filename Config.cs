@@ -16,7 +16,7 @@ internal sealed class Config
     private const string DefaultHotkey = "#^+a";
     // One for each mode: a mouse button set for Push-to-Talk can't work in Toggle mode.
     public string ToggleHotkey = DefaultHotkey;
-    public string PttHotkey = DefaultHotkey;
+    public string PttHotkey = "MButton"; // new installs only: LoadMainHotkeys keeps what an older file has
     /// <summary>The main hotkey of the current mode.</summary>
     public string Hotkey
     {

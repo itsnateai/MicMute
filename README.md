@@ -83,7 +83,7 @@ Releases publish a `SHA256SUMS` file alongside the exe. The in-app **Update** bu
 
 **Toggle** (default): Press the hotkey to mute, press again to unmute. Left-click the tray for the same effect.
 
-**Push-to-Talk**: Hold the hotkey to unmute. Release to re-mute. Switch in Settings, from the tray menu, or by middle-clicking the icon. Push-to-Talk always starts muted at launch. Your talk key can be a keyboard key or a mouse button (side back/forward, or middle) — to set a mouse button, open Settings, set Mode to Push-to-Talk, click the Push to Talk box, and press the button.
+**Push-to-Talk**: Hold the hotkey to unmute. Release to re-mute. Switch in Settings, from the tray menu, or by middle-clicking the icon. Push-to-Talk always starts muted at launch. The talk key is the middle mouse button unless you change it. It can be a keyboard key or a mouse button (side back/forward, or middle) — to set a mouse button, open Settings, set Mode to Push-to-Talk, click the Push to Talk box, and press the button.
 
 **Sticky PTT**: In Push-to-Talk mode, left-click the tray icon to unmute and pause the hotkey. A persistent indicator stays on screen until you left-click again to re-mute. Useful for holding the mic open during a long conversation without holding a key.
 
@@ -106,7 +106,7 @@ Settings are stored in `MicMute.ini` (auto-created next to the exe):
 ```ini
 [General]
 Hotkey=#^+a
-PttHotkey=#^+a
+PttHotkey=MButton
 SoundFeedback=0
 SoundVolume=50
 Mode=toggle
@@ -122,7 +122,7 @@ DeafenHotkey=
 | Key | Default | Description |
 |-----|---------|-------------|
 | `Hotkey` | `#^+a` | Hotkey in Toggle mode (`#`=Win, `^`=Ctrl, `!`=Alt, `+`=Shift) |
-| `PttHotkey` | same as `Hotkey` | Hotkey in Push-to-Talk mode; can also be a single key or a mouse button |
+| `PttHotkey` | `MButton` | Hotkey in Push-to-Talk mode; can also be a single key or a mouse button. Updating from 2.5.0 or older keeps the hotkey you had |
 | `SoundFeedback` | `0` | Play tone on mute/unmute |
 | `SoundVolume` | `50` | Feedback volume in percent (5-100). Compressed .wav files, and files over 20 MB, play at their own volume |
 | `Mode` | `toggle` | `toggle` or `push-to-talk` |

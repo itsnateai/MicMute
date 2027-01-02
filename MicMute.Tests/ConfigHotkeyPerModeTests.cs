@@ -5,6 +5,23 @@ namespace MicMute.Tests;
 public class ConfigHotkeyPerModeTests
 {
     [TestMethod]
+    public void ANewInstallTalksWithTheMiddleMouseButton()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"micmute-test-{Guid.NewGuid():N}.ini");
+        try
+        {
+            for (int pass = 0; pass < 2; pass++) // without a file, and with the one it writes
+            {
+                var config = new Config(path);
+                config.Load();
+                Assert.AreEqual("toggle #^+a MButton", $"{config.Mode} {config.ToggleHotkey} {config.PttHotkey}");
+                Assert.IsTrue(config.Save());
+            }
+        }
+        finally { File.Delete(path); }
+    }
+
+    [TestMethod]
     // files from 2.5.0 and older
     [DataRow("Mode=toggle;Hotkey=!F9", "!F9", "!F9")]
     [DataRow("Mode=push-to-talk;Hotkey=!F9", "!F9", "!F9")]

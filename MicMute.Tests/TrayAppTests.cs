@@ -45,6 +45,7 @@ public class TrayAppTests
             typeof(TrayApp).GetField("_pttUniversalDown", Any)!.SetValue(app, keyDown);
             Call("SetMuteState", !keyDown, true);
         }
+        public void MiddleClick() => Call("OnTrayMouseClick", null, new MouseEventArgs(MouseButtons.Middle, 1, 0, 0, 0));
         public void Reinit() => Call("ReinitMic");
         public void Pick(string id) => Call("SelectDevice", id);
         public void Exit() => Call("ExitApplication");
@@ -93,8 +94,20 @@ public class TrayAppTests
         {
             hotkey = "^!+F" + key;
             var turn = new Mutex(false, "MicMuteTests-F" + key);
-            try { if (turn.WaitOne(50)) return turn; }
-            catch (AbandonedMutexException) { return turn; }
+            bool ours;
+            try { ours = turn.WaitOne(50); }
+            catch (AbandonedMutexException) { ours = true; }
+            if (ours)
+            {
+                // Another program on this PC may have it.
+                Assert.IsTrue(Config.ParseHotkey(hotkey, out uint mods, out uint vk));
+                if (NativeMethods.RegisterHotKey(0, 1, mods, vk))
+                {
+                    NativeMethods.UnregisterHotKey(0, 1);
+                    return turn;
+                }
+                turn.ReleaseMutex();
+            }
             turn.Dispose();
         }
     }
@@ -1393,6 +1406,20 @@ public class TrayAppTests
         Assert.AreEqual(toggle, Config.HotkeyToReadable(saved.Hotkey));
         saved.Mode = "push-to-talk";
         Assert.AreEqual("MButton", saved.Hotkey, "set in the same visit, so it is saved too");
+    });
+
+    [TestMethod]
+    public void AMiddleClickOnTheTrayIconNeverLeavesTheMicLive() => Run("Mode=push-to-talk;PttHotkey=MButton", app =>
+    {
+        // The same button is the talk key: pressing it opens the mic, letting go switches the mode.
+        app.Talk(true);
+        Assert.IsFalse(_a.Muted);
+        app.MiddleClick();
+        Assert.AreEqual("toggle", app.Settings.Mode);
+        Assert.IsTrue(_a.Muted);
+        app.MiddleClick();
+        Assert.AreEqual("push-to-talk", app.Settings.Mode);
+        Assert.IsTrue(_a.Muted);
     });
 
     [TestMethod]
