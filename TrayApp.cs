@@ -8,6 +8,7 @@ internal sealed class TrayApp : Form
 {
     private const int HOTKEY_ID_MAIN = 1;
     private const int HOTKEY_ID_DEAFEN = 2;
+    private const int HOTKEY_ID_INDICATOR_EDIT = 3;
 
     private readonly Config _config;
     private readonly AudioManager _audio;
@@ -21,6 +22,7 @@ internal sealed class TrayApp : Form
     private bool _autoMuteWarned;
     private uint _autoMuteWarnedTick;
     private readonly OsdForm _osdForm;
+    private readonly IndicatorForm _indicator;
 
     // Cached icons — loaded once at startup, reloaded on settings change
     private Icon _iconActive;
@@ -45,12 +47,14 @@ internal sealed class TrayApp : Form
     // Track registered hotkeys for cleanup
     private bool _mainHotkeyRegistered;
     private bool _deafenHotkeyRegistered;
+    private bool _indicatorHotkeyRegistered;
 
     // Singleton dialogs
     private SettingsDialog _settingsDialog;
 
     // Device menu lazy loading
     private ToolStripMenuItem _deviceMenuItem;
+    private ToolStripMenuItem _indicatorResetItem;
 
     // Reusable bold font for menu title (disposed in cleanup)
     private Font _menuTitleFont;
@@ -172,6 +176,13 @@ internal sealed class TrayApp : Form
             ContextMenuStrip = _trayMenu,
         };
         _trayIcon.MouseClick += OnTrayMouseClick;
+        // The foreground app changes while the menu is closed — refresh the
+        // "Reset position for <app>" label each time the menu opens.
+        _trayMenu.Opening += (_, _) =>
+        {
+            if (_indicatorResetItem != null && _indicator != null)
+                _indicatorResetItem.Text = "Reset position for " + DescribeProfile(_indicator.CurrentProfile);
+        };
 
         // Build menu
         BuildTrayMenu();
@@ -184,6 +195,11 @@ internal sealed class TrayApp : Form
 
         // OSD form (must be created before hotkey registration — errors show via OSD)
         _osdForm = new OsdForm();
+
+        // Always-on mute indicator (mic icon / coloured dot). Created after
+        // Theme/config load; kept in step with _muted via SyncTrayIcon.
+        _indicator = new IndicatorForm(_config);
+        _indicator.SetMuted(_muted);
         UpdatePinnedBubble();
 
         // Flash timer (reusable, not started)
@@ -255,6 +271,7 @@ internal sealed class TrayApp : Form
         base.OnHandleCreated(e);
         RegisterMainHotkey();
         RegisterDeafenHotkey();
+        RegisterIndicatorHotkey();
 
         // A3-F13: deliver any custom-icon-fallback toast that was queued before the
         // handle existed (LoadIcons runs in the ctor, before OnHandleCreated).
@@ -328,6 +345,8 @@ internal sealed class TrayApp : Form
                     NativeMethods.UnregisterHotKey(app.Handle, HOTKEY_ID_MAIN);
                 if (app._deafenHotkeyRegistered)
                     NativeMethods.UnregisterHotKey(app.Handle, HOTKEY_ID_DEAFEN);
+                if (app._indicatorHotkeyRegistered)
+                    NativeMethods.UnregisterHotKey(app.Handle, HOTKEY_ID_INDICATOR_EDIT);
             }
             catch { /* best-effort */ }
         }
@@ -341,6 +360,7 @@ internal sealed class TrayApp : Form
         try { _autoMuteTimer?.Stop(); _autoMuteTimer?.Dispose(); } catch { }
         try { _pttUniversalTimer?.Stop(); _pttUniversalTimer?.Dispose(); } catch { }
         try { _osdForm?.Dispose(); } catch { }
+        try { _indicator?.Dispose(); } catch { }
         try { if (_trayIcon != null) { _trayIcon.Visible = false; _trayIcon.Dispose(); } } catch { }
         try { DisposeMenuItems(); _trayMenu?.Dispose(); } catch { }
         try { _menuTitleFont?.Dispose(); } catch { }
@@ -411,7 +431,7 @@ internal sealed class TrayApp : Form
     private static Icon LoadIcon(string customPath, string embeddedName)
         => LoadIcon(customPath, embeddedName, out _);
 
-    private static Icon LoadIconRaw(string customPath, string embeddedName, out bool usedFallback)
+    internal static Icon LoadIconRaw(string customPath, string embeddedName, out bool usedFallback)
     {
         usedFallback = false;
         // Priority: custom path > file on disk next to exe > embedded resource
@@ -503,6 +523,9 @@ internal sealed class TrayApp : Form
 
     private void SyncTrayIcon()
     {
+        // Every _muted change funnels through here — keep the indicator in step
+        // (before the flash guard, which only concerns the tray icon).
+        _indicator?.SetMuted(_muted);
         if (_flashing)
             return;
         SetTrayIcon();
@@ -1278,6 +1301,70 @@ internal sealed class TrayApp : Form
         }
     }
 
+    private void RegisterIndicatorHotkey()
+    {
+        UnregisterIndicatorHotkey();
+
+        if (string.IsNullOrEmpty(_config.IndicatorEditHotkey))
+            return;
+
+        if (!Config.ParseHotkey(_config.IndicatorEditHotkey, out uint mods, out uint vk))
+        {
+            ShowTimedTooltip("Invalid indicator hotkey: " + _config.IndicatorEditHotkey, 5000);
+            return;
+        }
+
+        if (NativeMethods.RegisterHotKey(Handle, HOTKEY_ID_INDICATOR_EDIT, mods, vk))
+        {
+            _indicatorHotkeyRegistered = true;
+        }
+        else
+        {
+            int err = System.Runtime.InteropServices.Marshal.GetLastWin32Error();
+            Log.Warn($"RegisterIndicatorHotkey failed for '{_config.IndicatorEditHotkey}': Win32 error {err} (0x{err:X4})");
+            ShowTimedTooltip("Could not register indicator hotkey: " + Config.HotkeyToReadable(_config.IndicatorEditHotkey), 5000);
+        }
+    }
+
+    private void UnregisterIndicatorHotkey()
+    {
+        if (_indicatorHotkeyRegistered)
+        {
+            NativeMethods.UnregisterHotKey(Handle, HOTKEY_ID_INDICATOR_EDIT);
+            _indicatorHotkeyRegistered = false;
+        }
+    }
+
+    // ── Status Indicator ─────────────────────────────────────────────────
+
+    private void ToggleIndicatorEditMode()
+    {
+        if (!_config.IndicatorEnabled)
+        {
+            ShowTimedTooltip("Status indicator is turned off.", 2000);
+            return;
+        }
+        _indicator.ToggleEditMode();
+        if (_indicator.EditMode)
+            ShowTimedTooltip("Drag the indicator. Press " + Config.HotkeyToReadable(_config.IndicatorEditHotkey) +
+                             " or right-click it to save\nPosition for: " + DescribeProfile(_indicator.CurrentProfile), 4000);
+        else
+            ShowTimedTooltip("Position saved for: " + DescribeProfile(_indicator.LastSavedProfile), 2500);
+        BuildTrayMenu();
+    }
+
+    private static string DescribeProfile(string profile) =>
+        profile == Config.IndicatorDefaultProfile ? "default (all apps)" : profile;
+
+    private void SetIndicatorOption(Action<Config> change)
+    {
+        change(_config);
+        if (!_config.Save())
+            ShowTimedTooltip("Settings couldn't be saved.\nCheck permissions on MicMute.ini.", 4000);
+        _indicator.ApplyConfig();
+        BuildTrayMenu();
+    }
+
     // ── WndProc ──────────────────────────────────────────────────────────
 
     protected override void WndProc(ref Message m)
@@ -1298,6 +1385,10 @@ internal sealed class TrayApp : Form
             {
                 if (ClaimPress(_deafenWatch))
                     ToggleDeafen();
+            }
+            else if (id == HOTKEY_ID_INDICATOR_EDIT)
+            {
+                ToggleIndicatorEditMode();
             }
             else
             {
@@ -1761,6 +1852,43 @@ internal sealed class TrayApp : Form
         _deviceMenuItem.DropDownOpening += OnDeviceMenuOpening;
         _trayMenu.Items.Add(_deviceMenuItem);
 
+        // Status indicator submenu
+        var indicatorItem = new ToolStripMenuItem("Status Indicator");
+        ThemeDropDown(indicatorItem);
+        var indEnabled = new ToolStripMenuItem("Show indicator while muted") { Checked = _config.IndicatorEnabled };
+        indEnabled.Click += (_, _) => SetIndicatorOption(c => c.IndicatorEnabled = !c.IndicatorEnabled);
+        var indIcon = new ToolStripMenuItem("Use mic icon instead of dot")
+        {
+            Checked = _config.IndicatorStyle == "icon",
+            Enabled = _config.IndicatorEnabled,
+        };
+        indIcon.Click += (_, _) => SetIndicatorOption(c => c.IndicatorStyle = c.IndicatorStyle == "icon" ? "dot" : "icon");
+        var indLive = new ToolStripMenuItem("Also show while live")
+        {
+            Checked = _config.IndicatorShowWhenLive,
+            Enabled = _config.IndicatorEnabled,
+        };
+        indLive.Click += (_, _) => SetIndicatorOption(c => c.IndicatorShowWhenLive = !c.IndicatorShowWhenLive);
+        var indEdit = new ToolStripMenuItem(_indicator?.EditMode == true ? "Save position" : "Move indicator…")
+        {
+            Enabled = _config.IndicatorEnabled,
+            ShortcutKeyDisplayString = string.IsNullOrEmpty(_config.IndicatorEditHotkey)
+                ? null : Config.HotkeyToReadable(_config.IndicatorEditHotkey),
+        };
+        indEdit.Click += (_, _) => ToggleIndicatorEditMode();
+        var indReset = _indicatorResetItem = new ToolStripMenuItem("Reset position for " + DescribeProfile(_indicator?.CurrentProfile ?? Config.IndicatorDefaultProfile))
+        {
+            Enabled = _config.IndicatorEnabled,
+        };
+        indReset.Click += (_, _) => _indicator.ResetCurrentProfile();
+        indicatorItem.DropDownItems.Add(indEnabled);
+        indicatorItem.DropDownItems.Add(indIcon);
+        indicatorItem.DropDownItems.Add(indLive);
+        indicatorItem.DropDownItems.Add(new ToolStripSeparator());
+        indicatorItem.DropDownItems.Add(indEdit);
+        indicatorItem.DropDownItems.Add(indReset);
+        _trayMenu.Items.Add(indicatorItem);
+
         _trayMenu.Items.Add(new ToolStripSeparator());
 
         // Reinit
@@ -2026,6 +2154,8 @@ internal sealed class TrayApp : Form
         }
         RegisterMainHotkey();
         RegisterDeafenHotkey();
+        RegisterIndicatorHotkey();
+        _indicator?.ApplyConfig();
 
         // Refresh tray
         _tooltipDirty = true;
@@ -2264,6 +2394,7 @@ internal sealed class TrayApp : Form
             // Unregister hotkeys
             try { UnregisterMainHotkey(); } catch { }
             try { UnregisterDeafenHotkey(); } catch { }
+            try { UnregisterIndicatorHotkey(); } catch { }
 
             // Stop and dispose timers
             if (_syncTimer != null) { try { _syncTimer.Stop(); _syncTimer.Dispose(); } catch { } }
@@ -2278,8 +2409,9 @@ internal sealed class TrayApp : Form
             if (_fullscreenTimer != null) { try { _fullscreenTimer.Stop(); _fullscreenTimer.Dispose(); } catch { } }
             if (_autoMuteTimer != null) { try { _autoMuteTimer.Stop(); _autoMuteTimer.Dispose(); } catch { } }
 
-            // Dispose OSD
+            // Dispose OSD + indicator
             try { _osdForm?.Dispose(); } catch { }
+            try { _indicator?.Dispose(); } catch { }
 
             // Dispose tray icon (set invisible first)
             if (_trayIcon != null)

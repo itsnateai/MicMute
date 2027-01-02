@@ -22,6 +22,7 @@ A lightweight system tray utility that lets you mute and unmute your microphone 
 - **On-screen display**: Floating dark bubble above the taskbar shows mute state, optionally for as long as you are muted
 - **Mute Lock**: Reverts external mute changes within about a second. Catches drive-by changes from meeting apps or OS sound settings.
 - **Idle auto-mute during calls**: Optionally mute your mic after a few idle minutes while a call app (Discord, Teams, Zoom, …) is using it. Warns 15 seconds first so you can move the mouse to stay live. Toggle mode only, off by default.
+- **Always-on status indicator**: A small mic icon or coloured dot that stays on top of other apps (games included) showing mute state. Click-through, never steals focus, and its position is saved per app so it dodges each game's HUD. Drag it via the tray menu or `Win+Ctrl+Shift+I`.
 - **Mic source selection**: Follow the Windows default (including the separate default for calls), pick one microphone, or mute **all microphones** at once
 - **Sound feedback**: Audible tone on mute/unmute with adjustable volume (custom .wav support)
 - **Custom icons**: Replace default tray icons with your own .ico files
@@ -131,6 +132,11 @@ DeafenHotkey=
 | `AutoMute_Minutes` | `2` | Idle minutes before auto-mute (1-120) |
 | `AutoMute_Apps` | *(see INI)* | Semicolon-separated call-app names that arm auto-mute |
 | `AutoMute_Sound` | `1` | Play the warning and mute sounds for auto-mute |
+| `Indicator_Enabled` | `0` | Show the always-on status indicator |
+| `Indicator_ShowWhenLive` | `0` | Keep the indicator visible while the mic is live (not only when muted) |
+| `Indicator_Style` | `icon` | `icon` (mic icon) or `dot` (plain coloured dot) |
+| `Indicator_Size` | `18` | Indicator size in logical pixels (6-64) |
+| `Indicator_EditHotkey` | `#^+i` | Hotkey to move/save the indicator (`Win+Ctrl+Shift+I`) |
 | `MiddleClickToggle` | `1` | Middle-click tray to switch modes |
 | `StartMuted` | `no` | `no`, `yes`, `unmuted`, or `last` |
 | `DeafenHotkey` | *(empty)* | Hotkey for deafen mode |

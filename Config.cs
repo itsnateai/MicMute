@@ -48,6 +48,20 @@ internal sealed class Config
     // (Settings, Help, Update, OSD, tooltips, tray menu) — tray icons always
     // render against the user's actual taskbar regardless of this setting.
     public string ThemeMode = "System";
+    // Always-on status indicator (mic icon / coloured dot that stays above the
+    // foreground app, games included). Positions are stored per foreground
+    // executable in the [IndicatorPositions] section so the dot can dodge each
+    // game's HUD; "*" is the fallback for everything else. Off by default —
+    // users opt in via the tray menu's Status Indicator submenu.
+    public bool IndicatorEnabled;
+    public bool IndicatorShowWhenLive;
+    public int IndicatorSize = 18;
+    // "icon" draws the mic_on/mic_off (or custom) icon, "dot" the plain coloured dot.
+    public string IndicatorStyle = "icon";
+    public string IndicatorEditHotkey = "#^+i";
+    public Dictionary<string, Point> IndicatorPositions = new(StringComparer.OrdinalIgnoreCase);
+    public const string IndicatorDefaultProfile = "*";
+    private const string IndicatorSection = "IndicatorPositions";
     // Opt-in: poll-based PTT via GetAsyncKeyState instead of RegisterHotKey.
     // Works over fullscreen-exclusive games and supports bare-modifier keys
     // (LCtrl / RCtrl / RShift / etc.). No keyboard hook is installed — the
@@ -215,6 +229,14 @@ internal sealed class Config
         else
             ThemeMode = "System";
 
+        IndicatorEnabled = ReadIni("Indicator_Enabled", "0") == "1";
+        IndicatorShowWhenLive = ReadIni("Indicator_ShowWhenLive", "0") == "1";
+        if (int.TryParse(ReadIni("Indicator_Size", "18"), out int indSize))
+            IndicatorSize = Math.Clamp(indSize, 6, 64);
+        IndicatorStyle = ReadIni("Indicator_Style", "icon").Trim().ToLowerInvariant() == "dot" ? "dot" : "icon";
+        IndicatorEditHotkey = ReadIni("Indicator_EditHotkey", IndicatorEditHotkey).Trim();
+        LoadIndicatorPositions();
+
         // Persist any v2.1.5 → v2.1.6 bare-hotkey migrations so the next
         // launch reads the already-valid value (and so the user's "change
         // hotkey" flow doesn't revert to the original legacy string).
@@ -292,6 +314,15 @@ internal sealed class Config
         sb.AppendLine("AutoMute_Apps=" + AutoMuteApps);
         sb.AppendLine("AutoMute_Sound=" + (AutoMuteSound ? "1" : "0"));
         sb.AppendLine("ThemeMode=" + ThemeMode);
+        sb.AppendLine("Indicator_Enabled=" + (IndicatorEnabled ? "1" : "0"));
+        sb.AppendLine("Indicator_ShowWhenLive=" + (IndicatorShowWhenLive ? "1" : "0"));
+        sb.AppendLine("Indicator_Size=" + IndicatorSize.ToString());
+        sb.AppendLine("Indicator_Style=" + IndicatorStyle);
+        sb.AppendLine("Indicator_EditHotkey=" + IndicatorEditHotkey);
+        sb.AppendLine();
+        sb.AppendLine("[" + IndicatorSection + "]");
+        foreach (var kv in IndicatorPositions)
+            sb.AppendLine(FormatIndicatorPosition(kv.Key, kv.Value));
 
         lock (_saveLock)
         {
@@ -306,6 +337,55 @@ internal sealed class Config
         LastMuteState = muted;
         return Save();
     }
+
+    /// <summary>
+    /// Reads the [IndicatorPositions] section ("game.exe=x,y" per line). The
+    /// INI API has no clean "enumerate keys" call, so the section is parsed by
+    /// hand — FixEncoding has already normalised the file by now.
+    /// </summary>
+    private void LoadIndicatorPositions()
+    {
+        IndicatorPositions.Clear();
+        try
+        {
+            bool inSection = false;
+            foreach (string raw in File.ReadAllLines(_iniPath))
+            {
+                string line = raw.Trim();
+                if (line.StartsWith('['))
+                {
+                    inSection = string.Equals(line, "[" + IndicatorSection + "]", StringComparison.OrdinalIgnoreCase);
+                    continue;
+                }
+                if (inSection && TryParseIndicatorPosition(line, out string profile, out Point pos))
+                    IndicatorPositions[profile] = pos;
+            }
+        }
+        catch (FileNotFoundException) { /* first launch — no INI yet */ }
+        catch (Exception ex)
+        {
+            Log.Warn("LoadIndicatorPositions failed: " + ex.Message);
+        }
+    }
+
+    internal static bool TryParseIndicatorPosition(string line, out string profile, out Point pos)
+    {
+        profile = "";
+        pos = Point.Empty;
+        int eq = line.LastIndexOf('=');
+        if (eq <= 0)
+            return false;
+        profile = line[..eq].Trim();
+        string[] parts = line[(eq + 1)..].Split(',');
+        if (profile.Length == 0 || parts.Length != 2 ||
+            !int.TryParse(parts[0].Trim(), out int x) || !int.TryParse(parts[1].Trim(), out int y))
+            return false;
+        pos = new Point(x, y);
+        return true;
+    }
+
+    internal static string FormatIndicatorPosition(string profile, Point pos) =>
+        profile + "=" + pos.X.ToString() + "," + pos.Y.ToString();
 
     /// <summary>
     /// Removes orphaned .tmp files left by interrupted saves (e.g. AV lock,
