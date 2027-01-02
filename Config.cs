@@ -36,6 +36,13 @@ internal sealed class Config
     public bool MiddleClickToggle = true;
     public string StartMuted = "no"; // "no", "yes", "unmuted", "last"
     public bool LastMuteState;
+    // Idle auto-mute (toggle mode only): after AutoMuteMinutes idle while an
+    // allow-listed app is actively capturing the mic, mute it (with a warning
+    // first). Off by default.
+    public bool AutoMuteEnabled;
+    public int AutoMuteMinutes = AutoMute.DefaultMinutes;
+    public string AutoMuteApps = AutoMute.DefaultApps;
+    public bool AutoMuteSound = true;
     // "System" (default — follow Windows), "Dark", or "Light". Unknown values
     // resolve to System via Theme.ResolveIsDark. Affects window chrome only
     // (Settings, Help, Update, OSD, tooltips, tray menu) — tray icons always
@@ -190,6 +197,13 @@ internal sealed class Config
         }
         LastMuteState = ReadIni("LastMuteState", "0") == "1";
 
+        AutoMuteEnabled = ReadIni("AutoMute_Enabled", "0") == "1";
+        if (int.TryParse(ReadIni("AutoMute_Minutes", AutoMute.DefaultMinutes.ToString()), out int autoMuteMinutes))
+            AutoMuteMinutes = Math.Clamp(autoMuteMinutes, AutoMute.MinMinutes, AutoMute.MaxMinutes);
+        string rawAutoMuteApps = ReadIni("AutoMute_Apps", AutoMute.DefaultApps).Trim();
+        AutoMuteApps = rawAutoMuteApps.Length > 0 ? rawAutoMuteApps : AutoMute.DefaultApps;
+        AutoMuteSound = ReadIni("AutoMute_Sound", "1") == "1";
+
         // ThemeMode: canonicalise case so the SettingsDialog dropdown's
         // case-sensitive IndexOf("System"/"Dark"/"Light") stays honest after
         // a hand-edited `ThemeMode=dark`. Unknown values fall back to System.
@@ -273,6 +287,10 @@ internal sealed class Config
         sb.AppendLine("MiddleClickToggle=" + (MiddleClickToggle ? "1" : "0"));
         sb.AppendLine("StartMuted=" + StartMuted);
         sb.AppendLine("LastMuteState=" + (LastMuteState ? "1" : "0"));
+        sb.AppendLine("AutoMute_Enabled=" + (AutoMuteEnabled ? "1" : "0"));
+        sb.AppendLine("AutoMute_Minutes=" + AutoMuteMinutes.ToString());
+        sb.AppendLine("AutoMute_Apps=" + AutoMuteApps);
+        sb.AppendLine("AutoMute_Sound=" + (AutoMuteSound ? "1" : "0"));
         sb.AppendLine("ThemeMode=" + ThemeMode);
 
         lock (_saveLock)

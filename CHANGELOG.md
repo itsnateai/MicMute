@@ -10,6 +10,7 @@ All notable changes to MicMute are documented here.
 - **Push-to-talk on a mouse button.** In Push-to-Talk mode you can now use a mouse side button (back or forward) or the middle button as your talk key — the way many people already set up Discord. Open Settings → Hotkeys, click the hotkey box, and press the mouse button. Mouse buttons work for Push-to-Talk only, not for toggle or deafen, because Windows can't deliver them as an ordinary hotkey. In some full-screen games that read the mouse directly the side buttons may not be seen.
 
   *Mouse-button push-to-talk was inspired by [@MagmaBlock's fork of MicMute](https://github.com/MagmaBlock/MicMute).*
+- **Idle auto-mute during calls.** Optionally mute your mic after a set number of minutes with no keyboard or mouse input while a call app (Discord, Teams, Zoom, Slack, a browser, and others) is actively using it. A warning sound and on-screen notice come 15 seconds first, so you can move the mouse to stay live. Toggle mode only; it never unmutes automatically. Off by default — turn it on in Settings… → Behavior, where you can also set the idle minutes (1–120) and whether the warning/mute sounds play. The call-app allow-list can be edited in `MicMute.ini` (`AutoMute_Apps`). Inspired by [@WolverStones](https://github.com/WolverStones)' MicMute fork — thanks for the idea and the clean implementation.
 
 ## [2.4.5] - 2027-01-01
 

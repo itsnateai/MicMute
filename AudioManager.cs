@@ -12,6 +12,8 @@ internal sealed class AudioManager : IDisposable
     private static readonly Guid CLSID_MMDeviceEnumerator = new("BCDE0395-E52F-467C-8E3D-C4579291692E");
     private static readonly Guid IID_IMMDeviceEnumerator = new("A95664D2-9614-4F35-A746-DE8DB63617E6");
     private static readonly Guid IID_IAudioEndpointVolume = new("5CDF2C82-841E-4546-9722-0CF74078229A");
+    private static readonly Guid IID_IAudioSessionManager2 = new("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F");
+    private static readonly Guid IID_IAudioSessionControl2 = new("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D");
 
     // PKEY_Device_FriendlyName = {A45C254E-DF1C-4EFD-8020-67D146A850E0}, 14
     private static readonly Guid PKEY_FriendlyName_fmtid = new("A45C254E-DF1C-4EFD-8020-67D146A850E0");
@@ -41,6 +43,14 @@ internal sealed class AudioManager : IDisposable
     // IMMDeviceCollection vtable
     private const int VT_Collection_GetCount = 3;
     private const int VT_Collection_Item = 4;
+
+    // Audio-session vtables (for idle auto-mute: which apps are capturing).
+    private const int VT_GetSessionEnumerator = 5;  // IAudioSessionManager2 (IAudioSessionManager occupies 3-4)
+    private const int VT_Sessions_GetCount = 3;      // IAudioSessionEnumerator
+    private const int VT_Sessions_GetSession = 4;    // IAudioSessionEnumerator
+    private const int VT_Session_GetState = 3;       // IAudioSessionControl
+    private const int VT_Session_GetProcessId = 14;  // IAudioSessionControl2 (IAudioSessionControl occupies 3-11)
+    private const int AudioSessionStateActive = 1;
 
     // IPropertyStore vtable
     private const int VT_PropStore_GetValue = 5;
@@ -366,6 +376,9 @@ internal sealed class AudioManager : IDisposable
     public bool GetSpeakerMute() => _system.GetSpeakerMute();
     public bool SetSpeakerMute(bool muted) => _system.SetSpeakerMute(muted);
 
+    /// <summary>Process names of apps actively capturing a mic (for idle auto-mute).</summary>
+    public List<string> GetActiveCaptureProcessNames() => _system.GetActiveCaptureProcessNames();
+
     /// <summary>Call before muting for deafen, so that <see cref="EndDeafen"/> can undo it.</summary>
     public void BeginDeafen()
     {
@@ -662,6 +675,14 @@ internal sealed class AudioManager : IDisposable
         public bool GetSpeakerMute() => ReadSpeakerMute();
         public bool SetSpeakerMute(bool muted) => WriteSpeakerMute(muted);
 
+        public List<string> GetActiveCaptureProcessNames()
+        {
+            nint pEnum = CreateEnumerator();
+            if (pEnum == 0) return new List<string>();
+            try { return AudioManager.GetActiveCaptureProcessNames(pEnum); }
+            finally { Marshal.Release(pEnum); }
+        }
+
         private sealed class Session(nint pEnum) : IMicSession
         {
             public string GetDefaultId(int role) => AudioManager.GetDefaultId(pEnum, role);
@@ -782,6 +803,99 @@ internal sealed class AudioManager : IDisposable
         var iid = IID_IMMDeviceEnumerator;
         int hr = CoCreateInstance(ref clsid, 0, 1 /*CLSCTX_INPROC_SERVER*/, ref iid, out nint pEnum);
         return hr < 0 ? 0 : pEnum;
+    }
+
+    // ── Idle auto-mute: which apps are actively capturing the mic ────────
+    // All capture devices are scanned, so a call routed through a virtual mic
+    // is still seen. Returns process names of sessions in the Active state.
+    // Ported from @WolverStones' MicMute fork.
+
+    private static List<string> GetActiveCaptureProcessNames(nint pEnum)
+    {
+        var names = new List<string>();
+        int hr = ComCall_EnumEndpoints(pEnum, out nint pCollection);
+        if (hr < 0 || pCollection == 0)
+            return names;
+        try
+        {
+            if (ComCall_GetCount(pCollection, out int count) < 0)
+                return names;
+            for (int i = 0; i < count; i++)
+            {
+                if (ComCall_Item(pCollection, i, out nint pDev) < 0 || pDev == 0)
+                    continue;
+                try { AddActiveSessionProcessNames(pDev, names); }
+                finally { Marshal.Release(pDev); }
+            }
+        }
+        finally { Marshal.Release(pCollection); }
+        return names;
+    }
+
+    private static void AddActiveSessionProcessNames(nint pDev, List<string> names)
+    {
+        int hr = ComCall_ActivateInterface(pDev, IID_IAudioSessionManager2, out nint pManager);
+        if (hr < 0 || pManager == 0)
+            return;
+        try
+        {
+            nint managerVtable = Marshal.ReadIntPtr(pManager);
+            nint enumeratorFn = Marshal.ReadIntPtr(managerVtable, VT_GetSessionEnumerator * nint.Size);
+            var getEnumerator = Marshal.GetDelegateForFunctionPointer<GetSessionEnumeratorDelegate>(enumeratorFn);
+            if (getEnumerator(pManager, out nint pSessions) < 0 || pSessions == 0)
+                return;
+            try
+            {
+                nint sessionsVtable = Marshal.ReadIntPtr(pSessions);
+                nint countFn = Marshal.ReadIntPtr(sessionsVtable, VT_Sessions_GetCount * nint.Size);
+                nint itemFn = Marshal.ReadIntPtr(sessionsVtable, VT_Sessions_GetSession * nint.Size);
+                var getCount = Marshal.GetDelegateForFunctionPointer<GetCountDelegate>(countFn);
+                var getSession = Marshal.GetDelegateForFunctionPointer<ItemDelegate>(itemFn);
+                if (getCount(pSessions, out int count) < 0)
+                    return;
+                for (int i = 0; i < count; i++)
+                {
+                    if (getSession(pSessions, i, out nint pControl) < 0 || pControl == 0)
+                        continue;
+                    try
+                    {
+                        string name = GetActiveSessionProcessName(pControl);
+                        if (name != null)
+                            names.Add(name);
+                    }
+                    finally { Marshal.Release(pControl); }
+                }
+            }
+            finally { Marshal.Release(pSessions); }
+        }
+        finally { Marshal.Release(pManager); }
+    }
+
+    private static string GetActiveSessionProcessName(nint pControl)
+    {
+        nint vtable = Marshal.ReadIntPtr(pControl);
+        nint stateFn = Marshal.ReadIntPtr(vtable, VT_Session_GetState * nint.Size);
+        var getState = Marshal.GetDelegateForFunctionPointer<GetSessionStateDelegate>(stateFn);
+        if (getState(pControl, out int state) < 0 || state != AudioSessionStateActive)
+            return null;
+
+        var iid = IID_IAudioSessionControl2;
+        if (Marshal.QueryInterface(pControl, in iid, out nint pControl2) < 0 || pControl2 == 0)
+            return null;
+        try
+        {
+            nint vtable2 = Marshal.ReadIntPtr(pControl2);
+            nint pidFn = Marshal.ReadIntPtr(vtable2, VT_Session_GetProcessId * nint.Size);
+            var getProcessId = Marshal.GetDelegateForFunctionPointer<GetSessionProcessIdDelegate>(pidFn);
+            if (getProcessId(pControl2, out uint pid) < 0 || pid == 0)
+                return null;
+
+            using var process = System.Diagnostics.Process.GetProcessById((int)pid);
+            return process.ProcessName;
+        }
+        catch (ArgumentException) { return null; }        // process exited after enumeration
+        catch (InvalidOperationException) { return null; }
+        finally { Marshal.Release(pControl2); }
     }
 
     private static string GetDefaultId(nint pEnum, int role)
@@ -1162,6 +1276,14 @@ internal sealed class AudioManager : IDisposable
         return fn(pDev, in iidAEV, 1, 0, out pAEV);
     }
 
+    private static int ComCall_ActivateInterface(nint pDev, Guid iid, out nint pInterface)
+    {
+        nint vtable = Marshal.ReadIntPtr(pDev);
+        nint fnPtr = Marshal.ReadIntPtr(vtable, VT_Activate * nint.Size);
+        var fn = Marshal.GetDelegateForFunctionPointer<ActivateDelegate>(fnPtr);
+        return fn(pDev, in iid, 1, 0, out pInterface);
+    }
+
     private static int ComCall_GetMute(nint pAEV, out int muted)
     {
         nint vtable = Marshal.ReadIntPtr(pAEV);
@@ -1227,6 +1349,15 @@ internal sealed class AudioManager : IDisposable
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int GetValueDelegate(nint pThis, nint key, nint pv);
 
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int GetSessionEnumeratorDelegate(nint pThis, out nint ppSessionEnum);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int GetSessionStateDelegate(nint pThis, out int pState);
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int GetSessionProcessIdDelegate(nint pThis, out uint pRetVal);
+
     [DllImport("ole32.dll")]
     private static extern int CoCreateInstance(ref Guid rclsid, nint pUnkOuter, int dwClsContext, ref Guid riid, out nint ppv);
 
@@ -1253,6 +1384,8 @@ internal interface IMicSystem
     bool GetSpeakerMute();
     /// <summary>True if Windows accepted the change.</summary>
     bool SetSpeakerMute(bool muted);
+    /// <summary>Process names of apps actively capturing any mic (for idle auto-mute).</summary>
+    List<string> GetActiveCaptureProcessNames();
 }
 
 internal interface IMicSession : IDisposable

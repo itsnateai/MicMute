@@ -14,6 +14,12 @@ internal sealed class TrayApp : Form
     private readonly NotifyIcon _trayIcon;
     private readonly ContextMenuStrip _trayMenu;
     private readonly System.Windows.Forms.Timer _syncTimer;
+
+    // Idle auto-mute (toggle mode only). Checks idle time every few seconds;
+    // reads audio sessions only once the idle limit is within reach.
+    private readonly System.Windows.Forms.Timer _autoMuteTimer;
+    private bool _autoMuteWarned;
+    private uint _autoMuteWarnedTick;
     private readonly OsdForm _osdForm;
 
     // Cached icons — loaded once at startup, reloaded on settings change
@@ -202,6 +208,13 @@ internal sealed class TrayApp : Form
             _syncTimer.Tick += OnSyncTick;
             _syncTimer.Start();
 
+            // Idle auto-mute: cheap idle check every 5 s (the OnAutoMuteTick
+            // guard skips all work unless it's enabled). Audio sessions are
+            // only read once the idle limit is reached.
+            _autoMuteTimer = new System.Windows.Forms.Timer { Interval = 5000 };
+            _autoMuteTimer.Tick += OnAutoMuteTick;
+            _autoMuteTimer.Start();
+
             // Hotkey registration is deferred to OnHandleCreated (A2-F10) where the
             // HWND is guaranteed to be valid.  The fields are initialised here so
             // the hotkey section below is a no-op — the real call happens in
@@ -325,6 +338,7 @@ internal sealed class TrayApp : Form
     {
         try { _syncTimer?.Stop(); _syncTimer?.Dispose(); } catch { }
         try { _flashTimer?.Stop(); _flashTimer?.Dispose(); } catch { }
+        try { _autoMuteTimer?.Stop(); _autoMuteTimer?.Dispose(); } catch { }
         try { _pttUniversalTimer?.Stop(); _pttUniversalTimer?.Dispose(); } catch { }
         try { _osdForm?.Dispose(); } catch { }
         try { if (_trayIcon != null) { _trayIcon.Visible = false; _trayIcon.Dispose(); } } catch { }
@@ -1096,6 +1110,77 @@ internal sealed class TrayApp : Form
     }
 
     // ── Hotkey Registration ──────────────────────────────────────────────
+
+    // ── Idle Auto-Mute ───────────────────────────────────────────────────
+    // Toggle mode only: PTT is already muted unless the key is held, and
+    // deafen implies _muted. Warns once, WarningSeconds ahead, then mutes if
+    // the user is still idle and an allow-listed app is still capturing.
+    // Ported from @WolverStones' MicMute fork.
+    private void OnAutoMuteTick(object sender, EventArgs e)
+    {
+        try
+        {
+            if (_shuttingDown || !_config.AutoMuteEnabled || _config.Mode != "toggle"
+                || _muted || !_audio.HasEndpoint)
+            {
+                _autoMuteWarned = false;
+                return;
+            }
+
+            if (!NativeMethods.TryGetLastInputTick(out uint lastInputTick))
+                return;
+
+            uint nowTick = unchecked((uint)Environment.TickCount);
+            uint idleMs = AutoMute.IdleMilliseconds(nowTick, lastInputTick);
+            uint warningMs = AutoMute.WarningSeconds * 1000u;
+            uint limitMs = (uint)_config.AutoMuteMinutes * 60000u;
+
+            if (idleMs < limitMs - warningMs)
+            {
+                _autoMuteWarned = false;
+                return;
+            }
+
+            string callApp = AutoMute.FindCallApp(
+                _audio.GetActiveCaptureProcessNames(),
+                AutoMute.ParseApps(_config.AutoMuteApps));
+            if (callApp == null)
+            {
+                _autoMuteWarned = false;
+                return;
+            }
+
+            // Warn first even when a tick arrives late, such as just after resume.
+            if (!_autoMuteWarned)
+            {
+                _autoMuteWarned = true;
+                _autoMuteWarnedTick = nowTick;
+                if (_config.AutoMuteSound)
+                    AutoMuteSounds.PlayWarning();
+                ShowTimedTooltip($"Mic auto-mutes in {AutoMute.WarningSeconds} s.\nMove the mouse to stay live.", 5000);
+                return;
+            }
+
+            if (idleMs < limitMs || AutoMute.IdleMilliseconds(nowTick, _autoMuteWarnedTick) < warningMs)
+                return;
+
+            _autoMuteWarned = false;
+            if (!SetMuteState(true, true))
+            {
+                Log.Warn($"Auto-mute failed while {callApp} was using the mic");
+                return;
+            }
+
+            Log.Info($"Auto-muted after {_config.AutoMuteMinutes} min idle ({callApp} using the mic)");
+            if (_config.AutoMuteSound)
+                AutoMuteSounds.PlayMuted();
+            ShowTimedTooltip($"Mic auto-muted after {_config.AutoMuteMinutes} min idle ({callApp}).", 5000);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("OnAutoMuteTick", ex);
+        }
+    }
 
     private void RegisterMainHotkey()
     {
@@ -2191,6 +2276,7 @@ internal sealed class TrayApp : Form
             }
 
             if (_fullscreenTimer != null) { try { _fullscreenTimer.Stop(); _fullscreenTimer.Dispose(); } catch { } }
+            if (_autoMuteTimer != null) { try { _autoMuteTimer.Stop(); _autoMuteTimer.Dispose(); } catch { } }
 
             // Dispose OSD
             try { _osdForm?.Dispose(); } catch { }
