@@ -31,6 +31,9 @@ public class ConfigHotkeyPerModeTests
     [DataRow("Mode=toggle;Hotkey=XButton1", "#^+a", "XButton1")]
     [DataRow("Mode=toggle;Hotkey=V", "#^+a", "V")] // set for Push-to-Talk, then switched from the tray
     [DataRow("Mode=toggle;Hotkey=RCtrl", "#^+a", "RCtrl")]
+    [DataRow("Mode=push-to-talk;Hotkey=MButton;DeafenHotkey=#^+a", "", "MButton")] // the default is taken
+    [DataRow("Mode=toggle;Hotkey=V;DeafenHotkey=+^#A", "", "V")]
+    [DataRow("Mode=push-to-talk;Hotkey=MButton;DeafenHotkey=^+a", "#^+a", "MButton")]
     [DataRow("Mode=toggle;Hotkey=", "", "")] // cleared on purpose
     [DataRow("Mode=toggle;Hotkey=nonsense", "nonsense", "nonsense")] // still reported, not hidden
     [DataRow("Mode=toggle", "#^+a", "#^+a")]

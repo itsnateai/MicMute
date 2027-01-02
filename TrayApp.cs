@@ -1219,7 +1219,9 @@ internal sealed class TrayApp : Form
         {
             // Mouse buttons only fire on the polling PTT path — point the user
             // there instead of the generic "invalid hotkey" message.
-            string msg = Config.IsMouseHotkey(_config.Hotkey)
+            string msg = string.IsNullOrEmpty(_config.Hotkey)
+                ? "No hotkey is set for " + (pttMode ? "Push-to-Talk" : "Toggle") + ".\nYou can pick one in Settings."
+                : Config.IsMouseHotkey(_config.Hotkey)
                 ? "Mouse buttons only work in Push-to-Talk mode.\n" +
                   "Switch back, or set a keyboard hotkey in Settings."
                 : "Invalid hotkey: " + _config.Hotkey + "\nFalling back to tray-only mode.";

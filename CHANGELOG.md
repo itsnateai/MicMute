@@ -9,7 +9,7 @@ All notable changes to MicMute are documented here.
 Thank you to [@MagmaBlock](https://github.com/MagmaBlock), whose [fork](https://github.com/MagmaBlock/MicMute) inspired mouse-button push-to-talk, and to [@WolverStones](https://github.com/WolverStones), whose [fork](https://github.com/WolverStones/MicMute) inspired idle auto-mute, the status indicator and the on-screen display that stays out of the way of full-screen games. Hope this one works great for you both! 🤞🎙️
 
 ### Added
-- **Each mode remembers its own hotkey.** Toggle can keep `Win+Ctrl+Shift+A` while Push-to-Talk uses a mouse button, and the Settings box shows the right one as you switch. Your current hotkey stays as it is in both modes. Only if it can't work in Toggle mode (a mouse button or a single key) does Toggle start with the default.
+- **Each mode remembers its own hotkey.** Toggle can keep `Win+Ctrl+Shift+A` while Push-to-Talk uses a mouse button, and the Settings box shows the right one as you switch. Your current hotkey stays as it is in both modes. Only if it can't work in Toggle mode (a mouse button or a single key) does Toggle start with the default, or with none if Deafen already uses that one.
 
 ### Changed
 - **New installs use Right Ctrl for Push-to-Talk.** It was `Win+Ctrl+Shift+A`, which is a lot to hold down while you talk. If you already have MicMute, your hotkey doesn't change. MicMute still starts in Toggle mode.

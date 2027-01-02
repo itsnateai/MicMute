@@ -183,11 +183,14 @@ internal sealed class Config
         }
 
         // Up to 2.5.0 one hotkey served both modes, so both keep it. If it only works in
-        // Push-to-Talk (a mouse button or a single key), Toggle mode gets the default.
+        // Push-to-Talk (a mouse button or a single key), Toggle mode gets the default,
+        // or none if Deafen already has that one.
         bool onlyForPtt = !ParseHotkey(hotkey, out _, out _) &&
             ParseHotkey(hotkey, out _, out _, allowBare: true);
+        bool defaultTaken = ParseHotkey(DeafenHotkey, out uint deafenMods, out uint deafenVk) &&
+            ParseHotkey(DefaultHotkey, out uint mods, out uint vk) && mods == deafenMods && vk == deafenVk;
         PttHotkey = hotkey;
-        ToggleHotkey = onlyForPtt ? DefaultHotkey : hotkey;
+        ToggleHotkey = !onlyForPtt ? hotkey : defaultTaken ? "" : DefaultHotkey;
     }
 
     public void Load()
@@ -212,7 +215,6 @@ internal sealed class Config
             Log.Warn($"Config: Mode value '{rawMode}' invalid, using 'toggle'");
             Mode = "toggle";
         }
-        LoadMainHotkeys();
         DeviceId = ReadIni("DeviceId", "").Trim();
         IconMuted = SanitizePath(ReadIni("IconMuted", "").Trim());
         IconActive = SanitizePath(ReadIni("IconActive", "").Trim());
@@ -227,6 +229,7 @@ internal sealed class Config
         else
             Log.Warn($"Config: OSD_Duration value '{rawOsdDur}' invalid, using default 800");
         DeafenHotkey = MigrateLegacyHotkey(ReadIni("DeafenHotkey", "").Trim());
+        LoadMainHotkeys(); // after Deafen: it looks at that one
         AckedMainHkConflict = ReadIni("AckedMainHkConflict", "").Trim();
         AckedDeafenHkConflict = ReadIni("AckedDeafenHkConflict", "").Trim();
         MiddleClickToggle = ReadIni("MiddleClickToggle", "1") == "1";

@@ -1385,6 +1385,17 @@ public class TrayAppTests
     });
 
     [TestMethod]
+    public void AModeWithoutAHotkeySaysSo() => Run("Mode=push-to-talk;PttHotkey=MButton", app =>
+    {
+        app.Settings.ToggleHotkey = "";
+        app.SwitchMode("toggle");
+        Assert.AreEqual("No hotkey is set for Toggle.\nYou can pick one in Settings.", app.Bubble);
+        app.Settings.PttHotkey = "";
+        app.SwitchMode("push-to-talk");
+        Assert.AreEqual("No hotkey is set for Push-to-Talk.\nYou can pick one in Settings.", app.Bubble);
+    });
+
+    [TestMethod]
     public void TheHotkeyBoxFollowsTheModeInSettings() => Run("Mode=toggle", app =>
     {
         app.OpenSettings();
