@@ -55,6 +55,8 @@ Keep the bubble on screen while muted: The bubble stays up the whole time your m
 
 Mute Lock: Prevents other applications from silently unmuting or muting your mic. Changes are reversed within about a second.
 
+Status Indicator: A small mic icon or coloured dot that stays on top of other apps — games included — so you can always see whether you are muted. Configure it under the tray menu's ""Status Indicator"" submenu: turn it on or off, choose icon or dot, also show it while live, and move it. ""Move indicator…"" (or the hotkey, default Win+Ctrl+Shift+I) lets you drag it; its position is remembered separately for each app so it can dodge each game's on-screen display.
+
 Middle-click toggle: When enabled, middle-clicking the tray icon swaps between Toggle and Push-to-Talk mode.
 
 Run at startup: Creates a Windows startup shortcut so MicMute launches automatically when you log in.

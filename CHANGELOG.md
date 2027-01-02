@@ -4,6 +4,11 @@
 
 All notable changes to MicMute are documented here.
 
+## [2.7.0] - 2027-01-01
+
+### Added
+- **Always-on status indicator.** A small mic icon (or a plain coloured dot) that stays on top of whatever is in front — games included — so you can always see at a glance whether your mic is muted. It's click-through and never steals focus, hidden while you're live unless you ask otherwise, and its position is remembered separately for each app so it can sit clear of each game's on-screen display. Configure it from the tray menu's **Status Indicator** submenu: turn it on/off, pick icon or dot, also show it while live, move it, or reset its position. Move it with the submenu or the edit hotkey (default `Win+Ctrl+Shift+I`) — drag it, then right-click or press the hotkey again to save. On by default. Inspired by [@WolverStones](https://github.com/WolverStones)' MicMute fork — thanks for the idea and the layered-window implementation.
+
 ## [2.4.5] - 2027-01-01
 
 ### Fixed
