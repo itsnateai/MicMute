@@ -44,8 +44,9 @@ internal sealed class Config
     // Always-on status indicator (mic icon / coloured dot that stays above the
     // foreground app, games included). Positions are stored per foreground
     // executable in the [IndicatorPositions] section so the dot can dodge each
-    // game's HUD; "*" is the fallback for everything else.
-    public bool IndicatorEnabled = true;
+    // game's HUD; "*" is the fallback for everything else. Off by default —
+    // users opt in via the tray menu's Status Indicator submenu.
+    public bool IndicatorEnabled;
     public bool IndicatorShowWhenLive;
     public int IndicatorSize = 18;
     // "icon" draws the mic_on/mic_off (or custom) icon, "dot" the plain coloured dot.
@@ -214,7 +215,7 @@ internal sealed class Config
         else
             ThemeMode = "System";
 
-        IndicatorEnabled = ReadIni("Indicator_Enabled", "1") == "1";
+        IndicatorEnabled = ReadIni("Indicator_Enabled", "0") == "1";
         IndicatorShowWhenLive = ReadIni("Indicator_ShowWhenLive", "0") == "1";
         if (int.TryParse(ReadIni("Indicator_Size", "18"), out int indSize))
             IndicatorSize = Math.Clamp(indSize, 6, 64);

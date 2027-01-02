@@ -127,7 +127,7 @@ DeafenHotkey=
 | `OSD_WhileMuted` | `0` | Keep the indicator up while the mic is muted |
 | `OSD_Duration` | `800` | OSD display time in ms |
 | `MuteLock` | `0` | Revert external mute changes within about a second |
-| `Indicator_Enabled` | `1` | Show the always-on status indicator |
+| `Indicator_Enabled` | `0` | Show the always-on status indicator |
 | `Indicator_ShowWhenLive` | `0` | Keep the indicator visible while the mic is live (not only when muted) |
 | `Indicator_Style` | `icon` | `icon` (mic icon) or `dot` (plain coloured dot) |
 | `Indicator_Size` | `18` | Indicator size in logical pixels (6-64) |
