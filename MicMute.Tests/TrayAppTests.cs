@@ -59,6 +59,7 @@ public class TrayAppTests
         public SettingsDialog Dialog => (SettingsDialog)Get("_settingsDialog")!;
         public void OpenSettings() { Call("ShowSettingsDialog"); Application.DoEvents(); }
         public void ApplySettings() => typeof(SettingsDialog).GetMethod("ApplySettings", Any)!.Invoke(Dialog, null);
+        public void Click(string button) => All(Dialog).OfType<Button>().Single(b => b.Text == button).PerformClick();
         public bool Recording => typeof(SettingsDialog).GetField("_capturingCancel", Any)!.GetValue(Dialog) != null;
         public ComboBox ModeBox => (ComboBox)typeof(SettingsDialog).GetField("_ddlMode", Any)!.GetValue(Dialog)!;
         public TextBox HotkeyBox(string label) => All(Dialog).OfType<Label>().Single(l => l.Text == label).Parent!.Controls.OfType<TextBox>().Single();
@@ -1344,6 +1345,38 @@ public class TrayAppTests
         var saved = new Config((string)typeof(Config).GetField("_iniPath", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(app.Settings)!);
         saved.Load();
         Assert.AreEqual("push-to-talk XButton1", saved.Mode + " " + saved.Hotkey);
+    });
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern nint FindWindow(string? type, string title);
+    [DllImport("user32.dll")]
+    private static extern bool PostMessage(nint window, int message, nint w, nint l);
+
+    [TestMethod]
+    public void SaveKeepsSettingsOpenWhenTheHotkeyIsRefused() => Run("Mode=push-to-talk", app =>
+    {
+        app.Settings.Hotkey = "MButton";
+        app.OpenSettings();
+        var settings = app.Dialog;
+        bool warned = false;
+        using var clickOk = new System.Windows.Forms.Timer { Interval = 50 };
+        clickOk.Tick += (_, _) =>
+        {
+            nint warning = FindWindow("#32770", "MicMute — Invalid hotkey");
+            if (warning != 0) { warned = true; PostMessage(warning, 0x0010 /*WM_CLOSE*/, 0, 0); }
+        };
+        clickOk.Start();
+
+        app.ModeBox.SelectedItem = "Toggle"; // a mouse button can't work there
+        app.Click("Save");
+        Assert.IsTrue(warned);
+        Assert.IsTrue(!settings.IsDisposed && settings.Visible, "the rest of what was changed is lost");
+        Assert.AreEqual("Toggle", app.ModeBox.SelectedItem);
+        Assert.AreEqual("push-to-talk MButton", app.Settings.Mode + " " + app.Settings.Hotkey, "nothing is saved yet");
+
+        app.ModeBox.SelectedItem = "Push-to-Talk";
+        app.Click("Save");
+        Assert.IsTrue(settings.IsDisposed, "a save that works still closes it");
     });
 
     [TestMethod]

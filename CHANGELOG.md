@@ -4,6 +4,11 @@
 
 All notable changes to MicMute are documented here.
 
+## [2.5.1] - 2027-01-02
+
+### Fixed
+- **Settings stays open when a hotkey is refused.** Save showed the warning and then closed the window anyway, so everything you had changed was lost.
+
 ## [2.5.0] - 2027-01-02
 
 ### Added

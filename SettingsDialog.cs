@@ -241,7 +241,7 @@ internal sealed class SettingsDialog : Form
         };
 
         var btnOK = Fields.Action("Save");
-        btnOK.Click += (_, _) => { ApplySettings(); Close(); };
+        btnOK.Click += (_, _) => { if (ApplySettings()) Close(); };
         AcceptButton = btnOK;
         var btnApply = Fields.Action("Apply");
         btnApply.Click += (_, _) => ApplySettings();
@@ -303,12 +303,13 @@ internal sealed class SettingsDialog : Form
     /// <summary>Follow a mode switch made from the tray, so a later Save doesn't undo it.</summary>
     internal void ShowMode(string mode) => _ddlMode.SelectedIndex = mode == "push-to-talk" ? 1 : 0;
 
-    private void ApplySettings()
+    /// <summary>False if a hotkey was refused: nothing was saved, and the window should stay open to fix it.</summary>
+    private bool ApplySettings()
     {
         // Validate FIRST — atomic commit semantics. Either everything saves or nothing
         // does (pre-v2.2.5 a validation reject could leave a silent partial commit).
         if (!ValidateHotkeysBeforeApply())
-            return;
+            return false;
 
         _config.SoundFeedback = _chkSoundFeedback.Checked;
         _config.SoundVolume = (int)_edtVolume.Value;
@@ -391,6 +392,7 @@ internal sealed class SettingsDialog : Form
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);
         }
+        return true;
     }
 
     /// <summary>
