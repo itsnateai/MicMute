@@ -424,12 +424,14 @@ internal sealed class IndicatorForm : Form
             }
         }
 
-        nint screenDc = NativeMethods.GetDC(0);
-        nint memDc = NativeMethods.CreateCompatibleDC(screenDc);
-        nint hBitmap = bmp.GetHbitmap(Color.FromArgb(0));
-        nint oldBitmap = NativeMethods.SelectObject(memDc, hBitmap);
+        // GetHbitmap throws when Windows is low on resources, so everything is taken inside the try.
+        nint screenDc = 0, memDc = 0, hBitmap = 0, oldBitmap = 0;
         try
         {
+            screenDc = NativeMethods.GetDC(0);
+            memDc = NativeMethods.CreateCompatibleDC(screenDc);
+            hBitmap = bmp.GetHbitmap(Color.FromArgb(0));
+            oldBitmap = NativeMethods.SelectObject(memDc, hBitmap);
             // _pos is the dot's top-left; shift the window by the padding.
             var dst = new NativeMethods.POINT { X = _pos.X - pad, Y = _pos.Y - pad };
             var sz = new NativeMethods.SIZE { Cx = size, Cy = size };
@@ -445,10 +447,10 @@ internal sealed class IndicatorForm : Form
         }
         finally
         {
-            NativeMethods.SelectObject(memDc, oldBitmap);
-            NativeMethods.DeleteObject(hBitmap);
-            NativeMethods.DeleteDC(memDc);
-            NativeMethods.ReleaseDC(0, screenDc);
+            if (oldBitmap != 0) NativeMethods.SelectObject(memDc, oldBitmap);
+            if (hBitmap != 0) NativeMethods.DeleteObject(hBitmap);
+            if (memDc != 0) NativeMethods.DeleteDC(memDc);
+            if (screenDc != 0) NativeMethods.ReleaseDC(0, screenDc);
         }
     }
 
