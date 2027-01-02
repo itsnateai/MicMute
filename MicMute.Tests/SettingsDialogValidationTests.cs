@@ -83,6 +83,96 @@ public class SettingsDialogValidationTests
     }
 
     [TestMethod]
+    public void Help_CoversTheFeaturesInSettings()
+    {
+        string help = (string)typeof(HelpWindow).GetField("s_helpText",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetValue(null)!;
+        StringAssert.Contains(help, "mouse side button");
+        StringAssert.Contains(help, "Auto-mute when idle");
+    }
+
+    // The dialog laid out at its final size. Never shown, so it can't take the focus from whoever is at the PC.
+    private static void WithDialog(Config config, System.Action<SettingsDialog> test)
+    {
+        System.Exception? failure = null;
+        var thread = new System.Threading.Thread(() =>
+        {
+            try
+            {
+                using var dialog = new SettingsDialog(config, () => { });
+                _ = dialog.Handle;
+                // The app turns this off at startup; a test run doesn't, and then every line comes out taller.
+                foreach (var c in Descendants(dialog))
+                {
+                    if (c is System.Windows.Forms.Label l) l.UseCompatibleTextRendering = false;
+                    if (c is System.Windows.Forms.ButtonBase b) b.UseCompatibleTextRendering = false;
+                }
+                typeof(SettingsDialog).GetMethod("OnLoad", AnyInstance)!.Invoke(dialog, new object[] { System.EventArgs.Empty });
+                test(dialog);
+            }
+            catch (System.Exception ex) { failure = ex; }
+        }) { IsBackground = true };
+        thread.SetApartmentState(System.Threading.ApartmentState.STA);
+        thread.Start();
+        Assert.IsTrue(thread.Join(20_000), "timed out: a message box is probably waiting for an answer");
+        Assert.IsNull(failure, failure?.ToString());
+    }
+
+    private const System.Reflection.BindingFlags AnyInstance = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+
+    private static Config NewConfig(string mode) =>
+        new(System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"micmute-test-{System.Guid.NewGuid():N}.ini")) { Mode = mode };
+
+    [TestMethod]
+    [DataRow("toggle")]
+    [DataRow("push-to-talk")]
+    public void Settings_FitsA1080pScreenAt150Percent(string mode) => WithDialog(NewConfig(mode), dialog =>
+    {
+        // 1080 pixels at 150% are 720, and the taskbar takes 48 of them.
+        int height = dialog.Height * 96 / dialog.DeviceDpi;
+        Assert.IsTrue(height <= 720 - 48, $"Settings is {height} high, so Save ends up under the taskbar.");
+    });
+
+    [TestMethod]
+    [DataRow(System.Windows.Forms.MouseButtons.XButton1, "XButton1")]
+    [DataRow(System.Windows.Forms.MouseButtons.XButton2, "XButton2")]
+    [DataRow(System.Windows.Forms.MouseButtons.Middle, "MButton")]
+    public void InPushToTalkTheHotkeyBoxTakesAMouseButton(System.Windows.Forms.MouseButtons button, string saved)
+    {
+        var config = NewConfig("push-to-talk");
+        WithDialog(config, dialog =>
+        {
+            var box = Descendants(dialog).OfType<System.Windows.Forms.Label>().Single(l => l.Text == "Push to Talk")
+                .Parent!.Controls.OfType<System.Windows.Forms.TextBox>().Single();
+            void Raise(string handler, System.EventArgs e) =>
+                typeof(System.Windows.Forms.Control).GetMethod(handler, AnyInstance)!.Invoke(box, new object[] { e });
+            Raise("OnEnter", System.EventArgs.Empty);
+            Raise("OnMouseDown", new System.Windows.Forms.MouseEventArgs(button, 1, 5, 5, 0));
+            Raise("OnLeave", System.EventArgs.Empty);
+
+            Assert.AreEqual(Config.HotkeyToReadable(saved), box.Text);
+            int width = System.Windows.Forms.TextRenderer.MeasureText(box.Text, box.Font, System.Drawing.Size.Empty,
+                System.Windows.Forms.TextFormatFlags.NoPadding | System.Windows.Forms.TextFormatFlags.SingleLine).Width;
+            Assert.IsTrue(width + 4 <= box.ClientSize.Width, $"'{box.Text}' is {width}px wide, the box only {box.ClientSize.Width}px.");
+
+            Assert.IsTrue((bool)typeof(SettingsDialog).GetMethod("ValidateHotkeysBeforeApply", AnyInstance)!.Invoke(dialog, null)!,
+                "Save must accept it");
+            config.Hotkey = (string)typeof(SettingsDialog).GetField("_capturedMainHK", AnyInstance)!.GetValue(dialog)!;
+        });
+
+        string path = (string)typeof(Config).GetField("_iniPath", AnyInstance)!.GetValue(config)!;
+        try
+        {
+            Assert.IsTrue(config.Save());
+            var reloaded = new Config(path);
+            reloaded.Load();
+            Assert.AreEqual(saved, reloaded.Hotkey);
+            Assert.IsTrue(Config.ParseHotkey(reloaded.Hotkey, out _, out uint vk, allowBare: true) && Config.IsMouseVk(vk));
+        }
+        finally { System.IO.File.Delete(path); }
+    }
+
+    [TestMethod]
     public void Settings_OpensCenteredAtItsFinalSize()
     {
         // WinForms centers with the size the window has before OnLoad fits it to its content, so at
@@ -111,4 +201,64 @@ public class SettingsDialogValidationTests
         Assert.IsTrue(above >= 0 && System.Math.Abs(above - below) <= 2,
             $"The window must be centered at its final size: {above}px above it, {below}px below it.");
     }
+
+    [TestMethod]
+    [DataRow("Toggle Mute", true)]
+    [DataRow("Toggle Mute", false)]
+    [DataRow("Deafen Mute", true)]
+    [DataRow("Deafen Mute", false)]
+    public void HotkeyBox_RefusalFitsInTheBox(string cell, bool mouse)
+    {
+        // The box is narrow and a TextBox cuts off what doesn't fit, so a long refusal can't be read.
+        string shown = "", before = "", after = "";
+        int textWidth = -1, boxWidth = -1;
+        System.Exception? failure = null;
+        var thread = new System.Threading.Thread(() =>
+        {
+            try
+            {
+                string ini = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"micmute-test-{System.Guid.NewGuid():N}.ini");
+                using var dialog = new SettingsDialog(new Config(ini) { Mode = "toggle" }, () => { });
+                _ = dialog.Handle; // never shown, so it can't take the focus from whoever is at the PC
+                const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                typeof(SettingsDialog).GetMethod("OnLoad", Any)!.Invoke(dialog, new object[] { System.EventArgs.Empty });
+
+                var box = Descendants(dialog).OfType<System.Windows.Forms.Label>().Single(l => l.Text == cell)
+                    .Parent!.Controls.OfType<System.Windows.Forms.TextBox>().Single();
+                void Raise(string handler, System.EventArgs e) =>
+                    typeof(System.Windows.Forms.Control).GetMethod(handler, Any)!.Invoke(box, new object[] { e });
+                before = box.Text;
+                Raise("OnEnter", System.EventArgs.Empty); // starts the capture
+                for (int press = 0; press < 2; press++) // the second one while the first message is still up
+                {
+                    if (mouse)
+                        Raise("OnMouseDown", new System.Windows.Forms.MouseEventArgs(System.Windows.Forms.MouseButtons.XButton1, 1, 5, 5, 0));
+                    else
+                        Raise("OnKeyDown", new System.Windows.Forms.KeyEventArgs(System.Windows.Forms.Keys.ControlKey));
+                }
+
+                shown = box.Text;
+                Assert.AreNotEqual(before, shown, "the press must be refused with a message");
+                textWidth = System.Windows.Forms.TextRenderer.MeasureText(shown, box.Font, System.Drawing.Size.Empty,
+                    System.Windows.Forms.TextFormatFlags.NoPadding | System.Windows.Forms.TextFormatFlags.SingleLine).Width;
+                boxWidth = box.ClientSize.Width;
+
+                // Let the message run out.
+                var timers = (System.Collections.IEnumerable)typeof(SettingsDialog).GetField("_activeRejectTimers", Any)!.GetValue(dialog)!;
+                var timer = timers.Cast<System.Windows.Forms.Timer>().Single();
+                typeof(System.Windows.Forms.Timer).GetMethod("OnTick", Any)!.Invoke(timer, new object[] { System.EventArgs.Empty });
+                after = box.Text;
+            }
+            catch (System.Exception ex) { failure = ex; }
+        });
+        thread.SetApartmentState(System.Threading.ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        Assert.IsNull(failure, failure?.ToString());
+        Assert.IsTrue(textWidth + 4 <= boxWidth, $"'{shown}' is {textWidth}px wide, the box only {boxWidth}px.");
+        Assert.AreEqual(before, after, "the hotkey must come back when the message runs out");
+    }
+
+    private static System.Collections.Generic.IEnumerable<System.Windows.Forms.Control> Descendants(System.Windows.Forms.Control root) =>
+        root.Controls.Cast<System.Windows.Forms.Control>().SelectMany(c => Descendants(c).Prepend(c));
 }

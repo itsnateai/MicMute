@@ -83,7 +83,7 @@ Releases publish a `SHA256SUMS` file alongside the exe. The in-app **Update** bu
 
 **Toggle** (default): Press the hotkey to mute, press again to unmute. Left-click the tray for the same effect.
 
-**Push-to-Talk**: Hold the hotkey to unmute. Release to re-mute. Switch via tray menu or middle-click the icon. Push-to-Talk always starts muted at launch. Your talk key can be a keyboard key or a mouse button (side back/forward, or middle) — to set a mouse button, open Settings → Hotkeys, click the hotkey box, and press the button.
+**Push-to-Talk**: Hold the hotkey to unmute. Release to re-mute. Switch in Settings, from the tray menu, or by middle-clicking the icon. Push-to-Talk always starts muted at launch. Your talk key can be a keyboard key or a mouse button (side back/forward, or middle) — to set a mouse button, open Settings, set Mode to Push-to-Talk, click the Push to Talk box, and press the button.
 
 **Sticky PTT**: In Push-to-Talk mode, left-click the tray icon to unmute and pause the hotkey. A persistent indicator stays on screen until you left-click again to re-mute. Useful for holding the mic open during a long conversation without holding a key.
 
@@ -130,7 +130,7 @@ DeafenHotkey=
 | `MuteLock` | `0` | Revert external mute changes within about a second |
 | `AutoMute_Enabled` | `0` | Auto-mute after idle minutes while a call app uses the mic (toggle mode only) |
 | `AutoMute_Minutes` | `2` | Idle minutes before auto-mute (1-120) |
-| `AutoMute_Apps` | *(see INI)* | Semicolon-separated call-app names that arm auto-mute |
+| `AutoMute_Apps` | *(see INI)* | Comma-separated call-app names that arm auto-mute |
 | `AutoMute_Sound` | `1` | Play the warning and mute sounds for auto-mute |
 | `Indicator_Enabled` | `0` | Show the always-on status indicator |
 | `Indicator_ShowWhenLive` | `0` | Keep the indicator visible while the mic is live (not only when muted) |

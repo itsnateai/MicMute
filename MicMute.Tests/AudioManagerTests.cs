@@ -756,4 +756,28 @@ public class AudioManagerTests
         Assert.AreEqual(MicLink.Unchanged, real.Connect("", reopen: true));
         Assert.AreEqual(before, real.GetMute());
     }
+
+    // The same: reads only.
+    [TestMethod]
+    public void RealCallAppCheckLeaksNothing()
+    {
+        if (Environment.GetEnvironmentVariable("MICMUTE_HARDWARE_TESTS") != "1")
+            Assert.Inconclusive("set MICMUTE_HARDWARE_TESTS=1 to run");
+        using var real = new AudioManager();
+        (int Handles, long Kb) InUse()
+        {
+            GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+            using var me = System.Diagnostics.Process.GetCurrentProcess();
+            return (me.HandleCount, me.PrivateMemorySize64 / 1024);
+        }
+        for (int i = 0; i < 200; i++) real.GetActiveCaptureProcessNames();
+        var before = InUse();
+        int using_ = 0, times = 0;
+        for (var clock = System.Diagnostics.Stopwatch.StartNew(); times < 2000 && clock.Elapsed.TotalSeconds < 20; times++)
+            using_ += real.GetActiveCaptureProcessNames().Count;
+        var after = InUse();
+        string counts = $"{times} checks, {using_} apps seen using a mic, handles {before.Handles} -> {after.Handles}, memory {before.Kb} -> {after.Kb} KB";
+        Console.WriteLine(counts);
+        Assert.IsTrue(after.Handles - before.Handles < 50 && after.Kb - before.Kb < 4096, counts);
+    }
 }

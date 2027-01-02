@@ -42,6 +42,7 @@ internal sealed class IndicatorForm : Form
     private bool _dragging;
     private Point _dragOffset;
     private bool _disposed;
+    private bool _redrawingForDpi;
 
     // Full-resolution icons for Indicator_Style=icon (reloaded on ApplyConfig).
     private Icon _iconMuted;
@@ -58,6 +59,12 @@ internal sealed class IndicatorForm : Form
 
     /// <summary>Profile the last edit-mode session saved its position under.</summary>
     public string LastSavedProfile { get; private set; }
+
+    /// <summary>False if that position couldn't be written, so it is lost on exit.</summary>
+    public bool LastSaveWorked { get; private set; }
+
+    /// <summary>Called after a right-click ended edit mode, which the tray app can't see otherwise.</summary>
+    public Action SavedByRightClick;
 
     public IndicatorForm(Config config)
     {
@@ -157,7 +164,8 @@ internal sealed class IndicatorForm : Form
             _config.IndicatorPositions.TryAdd(Config.IndicatorDefaultProfile, _pos);
             LastSavedProfile = _editProfile;
             _profile = _editProfile;
-            if (!_config.Save())
+            LastSaveWorked = _config.Save();
+            if (!LastSaveWorked)
                 Log.Warn("Indicator: position couldn't be saved");
         }
         _editProfile = null;
@@ -170,6 +178,17 @@ internal sealed class IndicatorForm : Form
         nint ex = NativeMethods.GetWindowLongPtr(Handle, NativeMethods.GWL_EXSTYLE);
         ex = on ? ex | NativeMethods.WS_EX_TRANSPARENT : ex & ~(nint)NativeMethods.WS_EX_TRANSPARENT;
         NativeMethods.SetWindowLongPtr(Handle, NativeMethods.GWL_EXSTYLE, ex);
+    }
+
+    // Moving to a monitor with another scale changes DeviceDpi; draw again at the new size.
+    // Once only: the new size can push the window back across the border, and so on.
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        if (_redrawingForDpi) return;
+        _redrawingForDpi = true;
+        try { Render(); }
+        finally { _redrawingForDpi = false; }
     }
 
     protected override void WndProc(ref Message m)
@@ -191,6 +210,7 @@ internal sealed class IndicatorForm : Form
         {
             // Right-click = done (same as pressing the edit hotkey again).
             ExitEditMode(save: true);
+            SavedByRightClick?.Invoke();
             return;
         }
         if (e.Button != MouseButtons.Left) return;
@@ -256,7 +276,7 @@ internal sealed class IndicatorForm : Form
     }
 
     /// <summary>
-    /// Returns the lowercase exe name of the foreground window, the default
+    /// Returns the exe name of the foreground window, the default
     /// profile for the desktop/shell, or null when the foreground is MicMute
     /// itself or the taskbar (tray menu open) — keep the previous profile then.
     /// </summary>
@@ -283,7 +303,7 @@ internal sealed class IndicatorForm : Form
             try
             {
                 using var proc = System.Diagnostics.Process.GetProcessById((int)pid);
-                _cachedExe = proc.ProcessName.ToLowerInvariant() + ".exe";
+                _cachedExe = proc.ProcessName + ".exe";
             }
             catch
             {
@@ -408,12 +428,14 @@ internal sealed class IndicatorForm : Form
             }
         }
 
-        nint screenDc = NativeMethods.GetDC(0);
-        nint memDc = NativeMethods.CreateCompatibleDC(screenDc);
-        nint hBitmap = bmp.GetHbitmap(Color.FromArgb(0));
-        nint oldBitmap = NativeMethods.SelectObject(memDc, hBitmap);
+        // GetHbitmap throws when Windows is low on resources, so everything is taken inside the try.
+        nint screenDc = 0, memDc = 0, hBitmap = 0, oldBitmap = 0;
         try
         {
+            screenDc = NativeMethods.GetDC(0);
+            memDc = NativeMethods.CreateCompatibleDC(screenDc);
+            hBitmap = bmp.GetHbitmap(Color.FromArgb(0));
+            oldBitmap = NativeMethods.SelectObject(memDc, hBitmap);
             // _pos is the dot's top-left; shift the window by the padding.
             var dst = new NativeMethods.POINT { X = _pos.X - pad, Y = _pos.Y - pad };
             var sz = new NativeMethods.SIZE { Cx = size, Cy = size };
@@ -429,10 +451,10 @@ internal sealed class IndicatorForm : Form
         }
         finally
         {
-            NativeMethods.SelectObject(memDc, oldBitmap);
-            NativeMethods.DeleteObject(hBitmap);
-            NativeMethods.DeleteDC(memDc);
-            NativeMethods.ReleaseDC(0, screenDc);
+            if (oldBitmap != 0) NativeMethods.SelectObject(memDc, oldBitmap);
+            if (hBitmap != 0) NativeMethods.DeleteObject(hBitmap);
+            if (memDc != 0) NativeMethods.DeleteDC(memDc);
+            if (screenDc != 0) NativeMethods.ReleaseDC(0, screenDc);
         }
     }
 

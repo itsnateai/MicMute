@@ -30,6 +30,8 @@ internal sealed class SettingsDialog : Form
     private readonly ComboBox _ddlTheme;
 
     // Hotkeys — captured values update via the compact-cell helper.
+    private readonly ComboBox _ddlMode;
+    private const string PttLabel = "Push to Talk", ToggleLabel = "Toggle Mute";
     private string _capturedMainHK = "";
     private string _capturedDeafenHK = "";
     // Cached "use it anyway" confirmations — set by ValidateHotkeysBeforeApply,
@@ -103,12 +105,20 @@ internal sealed class SettingsDialog : Form
         _capturedMainHK = config.Hotkey;
         _capturedDeafenHK = config.DeafenHotkey;
         var hotkeys = stack.NewSection("Hotkeys");
+        // The mode decides what the first hotkey does and which keys it accepts, so it comes first.
+        var modeWrap = Fields.Combo(out _ddlMode, UiTokens.DropdownWidth, "Toggle", "Push-to-Talk");
+        hotkeys.EdgeRow(
+            new Label { Text = "Mode:", AutoSize = true, ForeColor = Theme.FgColor, Margin = new Padding(0, 4, 0, 0) },
+            modeWrap);
+        var mainCell = BuildHotkeyCell(ToggleLabel, () => _capturedMainHK, v => _capturedMainHK = v,
+            bareKeysAllowed: () => PttSelected);
+        var mainLabel = mainCell.Controls.OfType<Label>().First();
+        _ddlMode.SelectedIndexChanged += (_, _) => mainLabel.Text = MainHotkeyName;
+        ShowMode(config.Mode);
         hotkeys.Grid2(
-            BuildHotkeyCell("Toggle Mute", () => _capturedMainHK, v => _capturedMainHK = v,
-                bareKeysAllowed: () => _config.Mode == "push-to-talk"),
+            mainCell,
             BuildHotkeyCell("Deafen Mute", () => _capturedDeafenHK, v => _capturedDeafenHK = v,
                 bareKeysAllowed: () => false));
-        hotkeys.Hint("Toggle Mute: mutes / unmutes your mic.\nIn Push-to-Talk mode, hold to talk.");
         hotkeys.Hint("Deafen: mutes your mic AND your speakers at the same time.");
 
         // ── Behavior ──
@@ -127,9 +137,14 @@ internal sealed class SettingsDialog : Form
         _chkOsdWhileMuted = behavior.Check(Fields.Check("Keep the bubble on screen while muted"));
         _chkOsdWhileMuted.Checked = config.OsdWhileMuted;
 
-        _chkMuteLock = behavior.Check(Fields.Check("Mute Lock"));
+        _chkMuteLock = Fields.Check("Mute Lock");
         _chkMuteLock.Checked = config.MuteLock;
-        behavior.Hint("Reverts external mute changes within about a second.", indentPx: 14);
+        behavior.EdgeRow(_chkMuteLock, new Label
+        {
+            Text = "Reverts external mute changes within about a second.",
+            AutoSize = true,
+            ForeColor = UiTokens.HintColor,
+        });
 
         // Auto-mute row: checkbox (left) + "After (min):" label + numeric (right edge).
         _chkAutoMute = Fields.Check("Auto-mute when idle during a call");
@@ -139,7 +154,7 @@ internal sealed class SettingsDialog : Form
         behavior.EdgeRow(_chkAutoMute, UiLayout.LabelBefore("After (min):", _edtAutoMuteMinutes, dim: true));
         _chkAutoMuteSound = behavior.Check(Fields.Check("Play auto-mute warning and mute sounds"));
         _chkAutoMuteSound.Checked = config.AutoMuteSound;
-        behavior.Hint("Mutes after no keyboard or mouse input while a call app uses the mic.\nWarns 15 seconds first. Toggle mode only. It doesn't unmute automatically.", indentPx: 14);
+        behavior.Hint("Idle = no keyboard or mouse. Warns 15 seconds first. Toggle mode only.", indentPx: 14);
 
         _chkMiddleClick = behavior.Check(Fields.Check("Middle-click tray icon to toggle Toggle/PTT mode"));
         _chkMiddleClick.Checked = config.MiddleClickToggle;
@@ -161,8 +176,7 @@ internal sealed class SettingsDialog : Form
         behavior.EdgeRow(_chkRunAtStartup, UiLayout.LabelBefore("Mic mode On Startup:", startWrap));
 
         // PTT mode force-mutes on startup regardless of the dropdown — say so.
-        if (config.Mode == "push-to-talk")
-            behavior.Hint("Push-to-Talk mode always starts muted.");
+        behavior.Hint("Push-to-Talk mode always starts muted.");
 
         // ── Appearance (restart-to-apply theme pin) ──
         var appearance = stack.NewSection("Appearance");
@@ -279,6 +293,16 @@ internal sealed class SettingsDialog : Form
         ClientSize = new Size(DesignClientWidth, 400);
     }
 
+    private bool PttSelected => _ddlMode.SelectedIndex == 1;
+    private string MainHotkeyName => PttSelected ? PttLabel : ToggleLabel;
+
+    /// <summary>The mode picked here. TrayApp switches to it on Save/Apply: changing mode also
+    /// mutes the mic and moves the hotkey, and only TrayApp does that.</summary>
+    internal string SelectedMode => PttSelected ? "push-to-talk" : "toggle";
+
+    /// <summary>Follow a mode switch made from the tray, so a later Save doesn't undo it.</summary>
+    internal void ShowMode(string mode) => _ddlMode.SelectedIndex = mode == "push-to-talk" ? 1 : 0;
+
     private void ApplySettings()
     {
         // Validate FIRST — atomic commit semantics. Either everything saves or nothing
@@ -377,7 +401,7 @@ internal sealed class SettingsDialog : Form
     /// </summary>
     private bool ValidateHotkeysBeforeApply()
     {
-        bool pttMode = _config.Mode == "push-to-talk";
+        bool pttMode = PttSelected;
 
         // Reset the pending-ack sentinels at the top of every Validate run so a stale
         // value can't survive across Apply attempts when the user reverts a captured
@@ -391,10 +415,10 @@ internal sealed class SettingsDialog : Form
             !Config.ParseHotkey(_capturedMainHK, out uint mMods, out uint mVk, allowBare: pttMode))
         {
             MessageBox.Show(this,
-                "Toggle Mute hotkey \"" + Config.HotkeyToReadable(_capturedMainHK) + "\" isn’t a valid binding.\n\n" +
+                MainHotkeyName + " hotkey \"" + Config.HotkeyToReadable(_capturedMainHK) + "\" isn’t a valid binding.\n\n" +
                 (pttMode
                     ? "In Push-to-Talk mode, bare keys are allowed only if they’re modifiers (LCtrl, RShift, etc.) or function keys."
-                    : "Bare keys aren’t allowed in Toggle mode — add at least one of Ctrl, Alt, Shift, or Win, or switch to Push-to-Talk."),
+                    : "Mouse buttons and single keys don’t work in Toggle mode — add at least one of Ctrl, Alt, Shift, or Win to a key, or switch to Push-to-Talk."),
                 "MicMute — Invalid hotkey",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return false;
@@ -419,7 +443,7 @@ internal sealed class SettingsDialog : Form
             (dupMM & ~NativeMethods.MOD_NOREPEAT) == (dupDM & ~NativeMethods.MOD_NOREPEAT) && dupMV == dupDV)
         {
             MessageBox.Show(this,
-                "Toggle Mute and Deafen are both set to \"" + Config.HotkeyToReadable(_capturedMainHK) + "\".\n\n" +
+                MainHotkeyName + " and Deafen are both set to \"" + Config.HotkeyToReadable(_capturedMainHK) + "\".\n\n" +
                 "Windows can’t route one key press to two different actions — pick a different combo for one of them.",
                 "MicMute — Duplicate hotkey",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -454,7 +478,7 @@ internal sealed class SettingsDialog : Form
             else
             {
                 var res = MessageBox.Show(this,
-                    "Toggle Mute hotkey \"" + Config.HotkeyToReadable(_capturedMainHK) + "\" appears to be claimed by another app " +
+                    MainHotkeyName + " hotkey \"" + Config.HotkeyToReadable(_capturedMainHK) + "\" appears to be claimed by another app " +
                     "(detected via RegisterHotKey probe).\n\n" +
                     "Note: apps using low-level keyboard hooks (e.g. Discord PTT, PowerToys) won’t be detected by this probe.\n\n" +
                     "MicMute may lose the race, or both apps may fire at once. Use it anyway?",
@@ -586,11 +610,10 @@ internal sealed class SettingsDialog : Form
         // a message, then restores it. Routing both the keyboard and mouse reject
         // paths through one helper keeps a single, leak-safe timer lifecycle
         // (stop → untrack → dispose) instead of duplicating it per input type.
-        void RejectNeedsPtt(string message)
+        void RejectNeedsPtt()
         {
             display.BackColor = UiTokens.ErrorTint;
-            string prevText = display.Text;
-            display.Text = message;
+            display.Text = "Push-to-Talk only"; // the box is narrow: a longer text is cut off
             // Cancel any in-flight rejection animation on THIS cell before starting
             // a new one (rapid mashing otherwise stacks ticking timers).
             if (rowRejectTimer != null)
@@ -623,8 +646,7 @@ internal sealed class SettingsDialog : Form
                     rowRejectTimer = null;
                 if (display.IsDisposed || !captureMode)
                     return;
-                display.Text = prevText;
-                display.BackColor = UiTokens.FocusYellow;
+                Refresh(); // not the text from before: on a second press that was the message itself
             };
             rejectTimer.Start();
         }
@@ -667,7 +689,7 @@ internal sealed class SettingsDialog : Form
             {
                 if (!bare)
                 {
-                    RejectNeedsPtt("Bare modifiers need Push-to-Talk mode");
+                    RejectNeedsPtt();
                     return;
                 }
                 const int VK_RSHIFT = 0xA1, VK_RCONTROL = 0xA3, VK_RMENU = 0xA5;
@@ -725,7 +747,7 @@ internal sealed class SettingsDialog : Form
             // mirroring the bare-modifier rule.
             if (!bareKeysAllowed())
             {
-                RejectNeedsPtt("Mouse buttons need Push-to-Talk mode");
+                RejectNeedsPtt();
                 return;
             }
             setCaptured(name);
@@ -982,6 +1004,16 @@ internal sealed class SettingsDialog : Form
         ClientSize = new Size(w, _stack.Root.Height);
         // CenterScreen used the size from before this fit, which at 150% put the lower edge below the screen.
         CenterToScreen();
+    }
+
+    /// <summary>
+    /// Windows gives a new window's first field the focus. Here that would be a setting the mouse
+    /// wheel changes, or a hotkey box that records the next key pressed, so start with none.
+    /// </summary>
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        ActiveControl = null;
     }
 
     /// <summary>

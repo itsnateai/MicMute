@@ -37,9 +37,9 @@ Red tray icon = mic is muted
 
 Toggle (default): Press the hotkey once to mute, press again to unmute.
 
-Push-to-Talk: Hold the hotkey to unmute. Releasing it mutes you again. Useful for noisy environments where you only want to be heard while actively speaking.
+Push-to-Talk: Hold the hotkey to unmute. Releasing it mutes you again. Useful for noisy environments where you only want to be heard while actively speaking. Your talk key can also be a mouse side button or the middle button: in Settings, set Mode to Push-to-Talk, then click the Push to Talk box and press the button.
 
-Switch modes via the tray menu (Mode → Toggle / Push-to-Talk), or enable ""Middle-click tray icon to toggle"" in Settings to quickly swap between them.
+Switch modes in Settings or the tray menu (Mode → Toggle / Push-to-Talk), or enable ""Middle-click tray icon to toggle"" in Settings to quickly swap between them.
 
 ——— DEAFEN MODE ———————————————————
 
@@ -54,6 +54,8 @@ On-screen display (OSD): Shows a small dark floating bubble above the taskbar wh
 Keep the bubble on screen while muted: The bubble stays up the whole time your mic is muted and disappears when you unmute.
 
 Mute Lock: Prevents other applications from silently unmuting or muting your mic. Changes are reversed within about a second.
+
+Auto-mute when idle during a call: Mutes your mic after the set number of minutes without keyboard or mouse input (a game controller doesn't count) while a call app such as Discord, Teams, Zoom or a browser is using it. You get a warning 15 seconds before; move the mouse to stay live. It works in Toggle mode only and never unmutes you. The list of call apps is AutoMute_Apps in MicMute.ini.
 
 Status Indicator: A small mic icon or coloured dot that stays on top of other apps — games included — so you can always see whether you are muted. Configure it under the tray menu's ""Status Indicator"" submenu: turn it on or off, choose icon or dot, also show it while live, and move it. ""Move indicator…"" (or the hotkey, default Win+Ctrl+Shift+I) lets you drag it; its position is remembered separately for each app so it can dodge each game's on-screen display.
 
