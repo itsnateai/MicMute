@@ -137,7 +137,7 @@ DeafenHotkey=
 | `Indicator_Enabled` | `0` | Show the always-on status indicator |
 | `Indicator_ShowWhenLive` | `0` | Keep the indicator visible while the mic is live (not only when muted) |
 | `Indicator_Style` | `icon` | `icon` (mic icon) or `dot` (plain coloured dot) |
-| `Indicator_Size` | `18` | Indicator size in logical pixels (6-64) |
+| `Indicator_Size` | `18` | Indicator size in logical pixels: 6-64 for the dot, 24-64 for the icon (a lower number shows the icon at 24) |
 | `Indicator_EditHotkey` | `#^+i` | Hotkey to move/save the indicator (`Win+Ctrl+Shift+I`) |
 | `MiddleClickToggle` | `1` | Middle-click tray to switch modes |
 | `StartMuted` | `no` | `no`, `yes`, `unmuted`, or `last` |
