@@ -224,6 +224,11 @@ internal sealed class Config
     {
         if (string.IsNullOrEmpty(value))
             return value;
+        // Mouse buttons are valid PTT bindings but never parse under the
+        // RegisterHotKey rules this check uses (allowBare: false). Leave them
+        // untouched — prefixing "Ctrl+Shift+" would only corrupt the binding.
+        if (IsMouseHotkey(value))
+            return value;
         if (ParseHotkey(value, out _, out _))
             return value; // already valid under v2.1.6 rules
 
@@ -389,6 +394,9 @@ internal sealed class Config
         "RALT" or "RMENU" => "RAlt",
         "LWIN" => "LWin",
         "RWIN" => "RWin",
+        "MBUTTON" => "Middle Click",
+        "XBUTTON1" => "Mouse X1 (Back)",
+        "XBUTTON2" => "Mouse X2 (Forward)",
         _ => key.ToUpperInvariant(),
     };
 
@@ -490,6 +498,16 @@ internal sealed class Config
         if (vk == 0)
             return false;
 
+        // Mouse buttons (XButton1/XButton2/MButton) are valid PTT bindings
+        // only. GetAsyncKeyState reports their live state so the polling path
+        // can read them, but RegisterHotKey accepts the registration and then
+        // never posts WM_HOTKEY for them. Accept them when allowBare is set
+        // (the polling PTT path) and reject them otherwise — even with a
+        // modifier — so Toggle/Deafen fail loudly here instead of registering
+        // a hotkey that silently never fires.
+        if (IsMouseVk(vk))
+            return allowBare;
+
         // Bare keys are only acceptable on the polling path (allowBare).
         // RegisterHotKey either rejects bare modifiers outright or — worse —
         // would hijack a generic key globally. Function keys are an exception:
@@ -551,6 +569,22 @@ internal sealed class Config
     internal static bool IsBareModifierVk(uint vk) =>
         vk is 0xA0 or 0xA1 or 0xA2 or 0xA3 or 0xA4 or 0xA5 or 0x5B or 0x5C;
 
+    /// <summary>
+    /// Whether <paramref name="vk"/> is a mouse button we bind for PTT:
+    /// VK_MBUTTON (0x04), VK_XBUTTON1 (0x05, the "back" thumb button) or
+    /// VK_XBUTTON2 (0x06, "forward"). GetAsyncKeyState reports live state for
+    /// these, so the polling PTT path can use them; RegisterHotKey cannot.
+    /// </summary>
+    internal static bool IsMouseVk(uint vk) => vk is 0x04 or 0x05 or 0x06;
+
+    /// <summary>
+    /// Whether a stored hotkey string resolves to a mouse button. Lets the
+    /// RegisterHotKey paths (Toggle main / Deafen) and the legacy-migration
+    /// step recognise mouse bindings without exposing <c>KeyNameToVk</c>.
+    /// </summary>
+    internal static bool IsMouseHotkey(string hk) =>
+        !string.IsNullOrEmpty(hk) && IsMouseVk(KeyNameToVk(ExtractKeyName(hk)));
+
     private static uint KeyNameToVk(string keyName)
     {
         if (string.IsNullOrEmpty(keyName))
@@ -603,6 +637,11 @@ internal sealed class Config
             "RALT" or "RMENU" => 0xA5,
             "LWIN" => 0x5B,
             "RWIN" => 0x5C,
+            // Mouse buttons — PTT polling path only (GetAsyncKeyState reports
+            // their state; RegisterHotKey never fires WM_HOTKEY for them).
+            "MBUTTON" => 0x04,  // VK_MBUTTON — middle mouse button
+            "XBUTTON1" => 0x05, // VK_XBUTTON1 — side "back" button
+            "XBUTTON2" => 0x06, // VK_XBUTTON2 — side "forward" button
             "NUMPAD0" => 0x60,
             "NUMPAD1" => 0x61,
             "NUMPAD2" => 0x62,

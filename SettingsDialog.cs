@@ -510,7 +510,7 @@ internal sealed class SettingsDialog : Form
 
         _fileRowTooltip ??= UiFactory.MakeThemedToolTip();
         _fileRowTooltip.SetToolTip(btnClear, "Clear hotkey");
-        _fileRowTooltip.SetToolTip(display, "Click and press a key combo to record");
+        _fileRowTooltip.SetToolTip(display, "Click, then press a key combo — or a mouse side button in Push-to-Talk mode");
 
         bool captureMode = false;
         string preCaptureValue = null;
@@ -565,6 +565,54 @@ internal sealed class SettingsDialog : Form
             ActiveControl = null; // blur off the field
         }
 
+        // Shared rejection animation for bindings that only work in Push-to-Talk
+        // mode (bare modifiers and mouse buttons). Briefly tints the cell red with
+        // a message, then restores it. Routing both the keyboard and mouse reject
+        // paths through one helper keeps a single, leak-safe timer lifecycle
+        // (stop → untrack → dispose) instead of duplicating it per input type.
+        void RejectNeedsPtt(string message)
+        {
+            display.BackColor = UiTokens.ErrorTint;
+            string prevText = display.Text;
+            display.Text = message;
+            // Cancel any in-flight rejection animation on THIS cell before starting
+            // a new one (rapid mashing otherwise stacks ticking timers).
+            if (rowRejectTimer != null)
+            {
+                rowRejectTimer.Stop();
+                _activeRejectTimers.Remove(rowRejectTimer);
+                rowRejectTimer.Dispose();
+                rowRejectTimer = null;
+            }
+            var rejectTimer = new System.Windows.Forms.Timer
+            {
+                Interval = UiTokens.RejectAnimDurationMs,
+            };
+            rowRejectTimer = rejectTimer;
+            _activeRejectTimers.Add(rejectTimer);
+            rejectTimer.Tick += (_, _) =>
+            {
+                // Three races to defend against:
+                // (1) Dispose ran between WM_TIMER post and dequeue — the list no
+                //     longer contains rejectTimer; Stop on a disposed timer throws.
+                // (2) User pressed Escape during the window — CancelCapture
+                //     re-painted the field, so restoring FocusYellow here would
+                //     strand the cell in capture-mode yellow.
+                // (3) The display TextBox was disposed — IsDisposed catches it.
+                if (!_activeRejectTimers.Remove(rejectTimer))
+                    return; // Dispose-sweep or multiple-active-guard already handled it.
+                rejectTimer.Stop();
+                rejectTimer.Dispose();
+                if (rowRejectTimer == rejectTimer)
+                    rowRejectTimer = null;
+                if (display.IsDisposed || !captureMode)
+                    return;
+                display.Text = prevText;
+                display.BackColor = UiTokens.FocusYellow;
+            };
+            rejectTimer.Start();
+        }
+
         display.Click += (_, _) => EnterCapture();
         display.Enter += (_, _) => EnterCapture();
         display.Leave += (_, _) => ExitCapture();
@@ -603,47 +651,7 @@ internal sealed class SettingsDialog : Form
             {
                 if (!bare)
                 {
-                    // Briefly tint the display red to signal that bare modifiers aren't
-                    // accepted outside Push-to-Talk mode.
-                    display.BackColor = UiTokens.ErrorTint;
-                    string prevText = display.Text;
-                    display.Text = "Bare modifiers need Push-to-Talk mode";
-                    // Cancel any in-flight rejection animation on THIS cell before starting
-                    // a new one (rapid key-mashing otherwise stacks ticking timers).
-                    if (rowRejectTimer != null)
-                    {
-                        rowRejectTimer.Stop();
-                        _activeRejectTimers.Remove(rowRejectTimer);
-                        rowRejectTimer.Dispose();
-                        rowRejectTimer = null;
-                    }
-                    var rejectTimer = new System.Windows.Forms.Timer
-                    {
-                        Interval = UiTokens.RejectAnimDurationMs,
-                    };
-                    rowRejectTimer = rejectTimer;
-                    _activeRejectTimers.Add(rejectTimer);
-                    rejectTimer.Tick += (_, _) =>
-                    {
-                        // Three races to defend against:
-                        // (1) Dispose ran between WM_TIMER post and dequeue — the list no
-                        //     longer contains rejectTimer; Stop on a disposed timer throws.
-                        // (2) User pressed Escape during the 1800ms window — CancelCapture
-                        //     re-painted the field, so restoring FocusYellow here would
-                        //     strand the cell in capture-mode yellow.
-                        // (3) The display TextBox was disposed — IsDisposed catches it.
-                        if (!_activeRejectTimers.Remove(rejectTimer))
-                            return; // Dispose-sweep or multiple-active-guard already handled it.
-                        rejectTimer.Stop();
-                        rejectTimer.Dispose();
-                        if (rowRejectTimer == rejectTimer)
-                            rowRejectTimer = null;
-                        if (display.IsDisposed || !captureMode)
-                            return;
-                        display.Text = prevText;
-                        display.BackColor = UiTokens.FocusYellow;
-                    };
-                    rejectTimer.Start();
+                    RejectNeedsPtt("Bare modifiers need Push-to-Talk mode");
                     return;
                 }
                 const int VK_RSHIFT = 0xA1, VK_RCONTROL = 0xA3, VK_RMENU = 0xA5;
@@ -678,6 +686,33 @@ internal sealed class SettingsDialog : Form
             if (string.IsNullOrEmpty(keyName)) return;
 
             setCaptured(prefix + keyName);
+            Refresh();
+        };
+
+        // Mouse side buttons (and middle-click) as Push-to-Talk bindings. Only
+        // while capturing, and only the three buttons the polling path can read.
+        // Left is reserved (it enters capture); right is left alone.
+        display.MouseDown += (_, e) =>
+        {
+            if (!captureMode) return;
+            string name = e.Button switch
+            {
+                MouseButtons.XButton1 => "XButton1",
+                MouseButtons.XButton2 => "XButton2",
+                MouseButtons.Middle => "MButton",
+                _ => null,
+            };
+            if (name == null) return; // left/right — not a bindable PTT button
+
+            // Mouse buttons fire only on the polling PTT path (RegisterHotKey
+            // never posts WM_HOTKEY for them), so reject them outside PTT mode,
+            // mirroring the bare-modifier rule.
+            if (!bareKeysAllowed())
+            {
+                RejectNeedsPtt("Mouse buttons need Push-to-Talk mode");
+                return;
+            }
+            setCaptured(name);
             Refresh();
         };
 

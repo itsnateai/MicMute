@@ -15,7 +15,7 @@ A lightweight system tray utility that lets you mute and unmute your microphone 
 ## Features
 
 - **Global hotkey**: `Win + Shift + Ctrl + A` (configurable) toggles mic mute system-wide
-- **Push-to-Talk mode**: Hold key to unmute, release to re-mute. Fullscreen-safe and accepts bare modifier keys (Right-Ctrl alone, etc.) the way Discord does — no keyboard hook, nothing for game anti-cheat to flag.
+- **Push-to-Talk mode**: Hold key to unmute, release to re-mute. Fullscreen-safe and accepts bare modifier keys (Right-Ctrl alone, etc.) the way Discord does — no keyboard hook, nothing for game anti-cheat to flag. You can also bind a **mouse side button** (back/forward) or the **middle button** as your PTT key. (Mouse buttons are Push-to-Talk only — Windows can't register them as a toggle/deafen hotkey — and a few games that read the mouse directly may not surface the side buttons.)
 - **Sticky PTT**: Left-click the tray in Push-to-Talk mode to hold the mic open without holding the hotkey. A persistent "mic listening" bubble stays on screen so you can't forget. Click again to resume normal PTT.
 - **Deafen mode**: Mute both mic and speakers simultaneously (separate hotkey)
 - **Tray icon**: Green = active, Red = muted. Left-click to toggle.
@@ -81,7 +81,7 @@ Releases publish a `SHA256SUMS` file alongside the exe. The in-app **Update** bu
 
 **Toggle** (default): Press the hotkey to mute, press again to unmute. Left-click the tray for the same effect.
 
-**Push-to-Talk**: Hold the hotkey to unmute. Release to re-mute. Switch via tray menu or middle-click the icon. Push-to-Talk always starts muted at launch.
+**Push-to-Talk**: Hold the hotkey to unmute. Release to re-mute. Switch via tray menu or middle-click the icon. Push-to-Talk always starts muted at launch. Your talk key can be a keyboard key or a mouse button (side back/forward, or middle) — to set a mouse button, open Settings → Hotkeys, click the hotkey box, and press the button.
 
 **Sticky PTT**: In Push-to-Talk mode, left-click the tray icon to unmute and pause the hotkey. A persistent indicator stays on screen until you left-click again to re-mute. Useful for holding the mic open during a long conversation without holding a key.
 

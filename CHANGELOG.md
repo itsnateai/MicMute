@@ -4,6 +4,13 @@
 
 All notable changes to MicMute are documented here.
 
+## [2.5.0] - 2027-01-01
+
+### Added
+- **Push-to-talk on a mouse button.** In Push-to-Talk mode you can now use a mouse side button (back or forward) or the middle button as your talk key — the way many people already set up Discord. Open Settings → Hotkeys, click the hotkey box, and press the mouse button. Mouse buttons work for Push-to-Talk only, not for toggle or deafen, because Windows can't deliver them as an ordinary hotkey. In some full-screen games that read the mouse directly the side buttons may not be seen.
+
+  *Mouse-button push-to-talk was inspired by [@MagmaBlock's fork of MicMute](https://github.com/MagmaBlock/MicMute).*
+
 ## [2.4.5] - 2027-01-01
 
 ### Fixed

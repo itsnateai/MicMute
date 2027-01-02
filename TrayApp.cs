@@ -1107,7 +1107,13 @@ internal sealed class TrayApp : Form
         bool pttMode = _config.Mode == "push-to-talk";
         if (!Config.ParseHotkey(_config.Hotkey, out uint mods, out uint vk, allowBare: pttMode))
         {
-            ShowTimedTooltip("Invalid hotkey: " + _config.Hotkey + "\nFalling back to tray-only mode.", 5000);
+            // Mouse buttons only fire on the polling PTT path — point the user
+            // there instead of the generic "invalid hotkey" message.
+            string msg = Config.IsMouseHotkey(_config.Hotkey)
+                ? "Mouse buttons only work in Push-to-Talk mode.\n" +
+                  "Switch to Push-to-Talk, then bind the mouse button."
+                : "Invalid hotkey: " + _config.Hotkey + "\nFalling back to tray-only mode.";
+            ShowTimedTooltip(msg, 5000);
             return;
         }
 
@@ -1154,7 +1160,12 @@ internal sealed class TrayApp : Form
 
         if (!Config.ParseHotkey(_config.DeafenHotkey, out uint mods, out uint vk))
         {
-            ShowTimedTooltip("Invalid deafen hotkey: " + _config.DeafenHotkey, 5000);
+            // Deafen always registers through RegisterHotKey, which never fires
+            // for mouse VKs — steer mouse bindings to PTT instead of "invalid".
+            ShowTimedTooltip(
+                Config.IsMouseHotkey(_config.DeafenHotkey)
+                    ? "Mouse buttons only work for Push-to-Talk, not Deafen."
+                    : "Invalid deafen hotkey: " + _config.DeafenHotkey, 5000);
             return;
         }
 
