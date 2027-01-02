@@ -1789,7 +1789,9 @@ internal sealed class TrayApp : Form
                 Log.Warn("Prep-mute for PTT mode switch failed; sync timer will reconcile");
         }
         // Before the two steps below: if one of them fails, its message must stay up.
-        ShowTimedTooltip("Mode: " + (newMode == "push-to-talk" ? "Push-to-Talk" : "Toggle"), 3000);
+        ShowTimedTooltip(newMode == "push-to-talk"
+            ? "Mode: Push-to-Talk\nHold " + Config.HotkeyToReadable(_config.PttHotkey) + " to talk"
+            : "Mode: Toggle", 3000);
         RegisterMainHotkey();
         BuildTrayMenu();
         _tooltipDirty = true;

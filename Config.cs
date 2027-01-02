@@ -16,7 +16,7 @@ internal sealed class Config
     private const string DefaultHotkey = "#^+a";
     // One for each mode: a mouse button set for Push-to-Talk can't work in Toggle mode.
     public string ToggleHotkey = DefaultHotkey;
-    public string PttHotkey = "MButton"; // new installs only: LoadMainHotkeys keeps what an older file has
+    public string PttHotkey = "RCtrl"; // new installs only: LoadMainHotkeys keeps what an older file has
     /// <summary>The main hotkey of the current mode.</summary>
     public string Hotkey
     {
@@ -515,14 +515,14 @@ internal sealed class Config
 
     private static string PrettifyKeyName(string key) => key.ToUpperInvariant() switch
     {
-        "LCTRL" or "LCONTROL" => "LCtrl",
-        "RCTRL" or "RCONTROL" => "RCtrl",
-        "LSHIFT" => "LShift",
-        "RSHIFT" => "RShift",
-        "LALT" or "LMENU" => "LAlt",
-        "RALT" or "RMENU" => "RAlt",
-        "LWIN" => "LWin",
-        "RWIN" => "RWin",
+        "LCTRL" or "LCONTROL" => "Left Ctrl",
+        "RCTRL" or "RCONTROL" => "Right Ctrl",
+        "LSHIFT" => "Left Shift",
+        "RSHIFT" => "Right Shift",
+        "LALT" or "LMENU" => "Left Alt",
+        "RALT" or "RMENU" => "Right Alt",
+        "LWIN" => "Left Win",
+        "RWIN" => "Right Win",
         "MBUTTON" => "Middle Click",
         "XBUTTON1" => "Mouse Back",
         "XBUTTON2" => "Mouse Forward",

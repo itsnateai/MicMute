@@ -5,7 +5,7 @@ namespace MicMute.Tests;
 public class ConfigHotkeyPerModeTests
 {
     [TestMethod]
-    public void ANewInstallTalksWithTheMiddleMouseButton()
+    public void ANewInstallTalksWithRightCtrl()
     {
         string path = Path.Combine(Path.GetTempPath(), $"micmute-test-{Guid.NewGuid():N}.ini");
         try
@@ -14,7 +14,7 @@ public class ConfigHotkeyPerModeTests
             {
                 var config = new Config(path);
                 config.Load();
-                Assert.AreEqual("toggle #^+a MButton", $"{config.Mode} {config.ToggleHotkey} {config.PttHotkey}");
+                Assert.AreEqual("toggle #^+a RCtrl", $"{config.Mode} {config.ToggleHotkey} {config.PttHotkey}");
                 Assert.IsTrue(config.Save());
             }
         }

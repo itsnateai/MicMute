@@ -1356,7 +1356,7 @@ public class TrayAppTests
         Assert.AreEqual("XButton1", app.Settings.Hotkey);
         Assert.IsTrue(_a.Muted && app.IconMuted, "Push-to-Talk mutes until the key is held");
         Assert.IsTrue(app.HotkeyPolling, "the mouse button must be live straight away");
-        Assert.AreEqual("Mode: Push-to-Talk", app.Bubble);
+        Assert.AreEqual("Mode: Push-to-Talk\nHold Mouse Back to talk", app.Bubble, "the key that was just set");
         var saved = new Config((string)typeof(Config).GetField("_iniPath", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(app.Settings)!);
         saved.Load();
         Assert.AreEqual("push-to-talk XButton1", saved.Mode + " " + saved.Hotkey);
@@ -1406,6 +1406,18 @@ public class TrayAppTests
         Assert.AreEqual(toggle, Config.HotkeyToReadable(saved.Hotkey));
         saved.Mode = "push-to-talk";
         Assert.AreEqual("MButton", saved.Hotkey, "set in the same visit, so it is saved too");
+    });
+
+    [TestMethod]
+    [DataRow("RCtrl", "Right Ctrl")]
+    [DataRow("MButton", "Middle Click")]
+    [DataRow("^!F9", "Ctrl+Alt+F9")]
+    public void SwitchingToPushToTalkSaysWhatToHold(string key, string name) => Run("Mode=toggle;PttHotkey=" + key, app =>
+    {
+        app.SwitchMode("push-to-talk");
+        Assert.AreEqual($"Mode: Push-to-Talk\nHold {name} to talk", app.Bubble);
+        app.SwitchMode("toggle");
+        Assert.AreEqual("Mode: Toggle", app.Bubble);
     });
 
     [TestMethod]
