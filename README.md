@@ -83,7 +83,7 @@ Releases publish a `SHA256SUMS` file alongside the exe. The in-app **Update** bu
 
 **Toggle** (default): Press the hotkey to mute, press again to unmute. Left-click the tray for the same effect.
 
-**Push-to-Talk**: Hold the hotkey to unmute. Release to re-mute. Switch in Settings, from the tray menu, or by middle-clicking the icon. Push-to-Talk always starts muted at launch. The talk key is Right Ctrl unless you change it. It can be a keyboard key or a mouse button (side back/forward, or middle) — to set a mouse button, open Settings, set Mode to Push-to-Talk, click the Push to Talk box, and press the button.
+**Push-to-Talk**: Hold the hotkey to unmute. Release to re-mute. Switch in Settings, from the tray menu, or by middle-clicking the icon. Push-to-Talk always starts muted at launch. On a new install the talk key is Right Ctrl; if you updated, it is still the hotkey you had. It can be a keyboard key or a mouse button (side back/forward, or middle) — to set a mouse button, open Settings, set Mode to Push-to-Talk, click the Push to Talk box, and press the button.
 
 **Sticky PTT**: In Push-to-Talk mode, left-click the tray icon to unmute and pause the hotkey. A persistent indicator stays on screen until you left-click again to re-mute. Useful for holding the mic open during a long conversation without holding a key.
 

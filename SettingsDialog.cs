@@ -536,7 +536,7 @@ internal sealed class SettingsDialog : Form
             }
         }
 
-        // Risky-key check — only for the Toggle hotkey in PTT mode (bare letters, Space,
+        // Risky-key check — only for the Push-to-Talk hotkey (bare letters, Space,
         // common Ctrl-shortcuts that fire during normal typing).
         // Also when it was set here but Toggle is picked now: the tray menu can switch to it unasked.
         if ((pttMode || _capturedPttHK != _config.PttHotkey) && !string.IsNullOrEmpty(_capturedPttHK) &&

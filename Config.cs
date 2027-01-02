@@ -185,10 +185,9 @@ internal sealed class Config
         // Up to 2.5.0 one hotkey served both modes, so both keep it. If it only works in
         // Push-to-Talk (a mouse button or a single key), Toggle mode gets the default.
         bool onlyForPtt = !ParseHotkey(hotkey, out _, out _) &&
-            ParseHotkey(hotkey, out _, out _, allowBare: true) &&
-            (Mode == "push-to-talk" || IsMouseHotkey(hotkey));
-        PttHotkey = onlyForPtt ? hotkey : MigrateLegacyHotkey(hotkey);
-        ToggleHotkey = onlyForPtt ? DefaultHotkey : PttHotkey;
+            ParseHotkey(hotkey, out _, out _, allowBare: true);
+        PttHotkey = hotkey;
+        ToggleHotkey = onlyForPtt ? DefaultHotkey : hotkey;
     }
 
     public void Load()
