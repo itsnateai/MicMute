@@ -93,7 +93,7 @@ internal static class NativeMethods
     [DllImport("user32.dll")]
     public static extern short GetAsyncKeyState(int vKey);
 
-    // ── Non-activating topmost windows (status indicator overlay) ────────
+    // ── Non-activating topmost windows (status indicator + OSD overlays) ──
 
     public const int SW_HIDE = 0;
     public const int SW_SHOWNOACTIVATE = 4;
