@@ -454,14 +454,16 @@ internal sealed class SettingsDialog : Form
 
         // Duplicate check — same combo on both hotkeys silently fights at registration.
         // Compare by parsed (mods, vk) so "^F1" and "ctrl+F1" count as the same binding.
-        if (!string.IsNullOrEmpty(mainHK) &&
-            !string.IsNullOrEmpty(_capturedDeafenHK) &&
-            Config.ParseHotkey(mainHK, out uint dupMM, out uint dupMV, allowBare: pttMode) &&
-            Config.ParseHotkey(_capturedDeafenHK, out uint dupDM, out uint dupDV, allowBare: false) &&
-            (dupMM & ~NativeMethods.MOD_NOREPEAT) == (dupDM & ~NativeMethods.MOD_NOREPEAT) && dupMV == dupDV)
+        // The other mode's hotkey counts too: the tray menu can switch to it at any time.
+        foreach (bool ptt in new[] { pttMode, !pttMode })
         {
+            string hotkey = ptt ? _capturedPttHK : _capturedToggleHK;
+            if (!Config.ParseHotkey(hotkey, out uint dupMM, out uint dupMV, allowBare: ptt) ||
+                !Config.ParseHotkey(_capturedDeafenHK, out uint dupDM, out uint dupDV, allowBare: false) ||
+                (dupMM & ~NativeMethods.MOD_NOREPEAT) != (dupDM & ~NativeMethods.MOD_NOREPEAT) || dupMV != dupDV)
+                continue;
             MessageBox.Show(this,
-                MainHotkeyName + " and Deafen are both set to \"" + Config.HotkeyToReadable(mainHK) + "\".\n\n" +
+                "Your " + (ptt ? "Push-to-Talk" : "Toggle") + " hotkey and Deafen are both set to \"" + Config.HotkeyToReadable(hotkey) + "\".\n\n" +
                 "Windows can’t route one key press to two different actions — pick a different combo for one of them.",
                 "MicMute — Duplicate hotkey",
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);

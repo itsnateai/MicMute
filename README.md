@@ -101,7 +101,7 @@ Right-click the tray icon for the full menu:
 
 ## Customization
 
-Settings are stored in `MicMute.ini` (auto-created next to the exe):
+Settings are stored in `MicMute.ini` (auto-created next to the exe). Exit MicMute before you edit it: the file is only read at startup, and saving settings overwrites it.
 
 ```ini
 [General]

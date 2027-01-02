@@ -90,8 +90,10 @@ public class TrayAppTests
 
     private static Mutex TakeHotkey(out string hotkey)
     {
+        long giveUp = Environment.TickCount64 + 60_000;
         for (int key = 24; ; key = key == 13 ? 24 : key - 1)
         {
+            Assert.IsTrue(Environment.TickCount64 < giveUp, "other programs hold all of Ctrl+Alt+Shift+F13 to F24");
             hotkey = "^!+F" + key;
             var turn = new Mutex(false, "MicMuteTests-F" + key);
             bool ours;
@@ -1486,7 +1488,9 @@ public class TrayAppTests
     });
 
     [TestMethod]
-    public void SaveKeepsSettingsOpenWhenTheHotkeyIsRefused() => Run("Mode=toggle", app =>
+    [DataRow("")]
+    [DataRow(";PttHotkey=RCtrl")] // only the Toggle hotkey clashes, and that one isn't on screen
+    public void SaveKeepsSettingsOpenWhenTheHotkeyIsRefused(string ptt) => Run("Mode=toggle" + ptt, app =>
     {
         app.OpenSettings();
         var settings = app.Dialog;

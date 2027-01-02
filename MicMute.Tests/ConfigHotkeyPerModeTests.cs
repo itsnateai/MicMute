@@ -38,6 +38,7 @@ public class ConfigHotkeyPerModeTests
     [DataRow("Mode=push-to-talk;Hotkey=!F9;PttHotkey=RCtrl", "!F9", "RCtrl")]
     [DataRow("Mode=toggle;Hotkey=!F9;PttHotkey=V", "!F9", "V")]
     [DataRow("Mode=push-to-talk;Hotkey=!F9;PttHotkey=", "!F9", "")]
+    [DataRow("Mode=push-to-talk;Hotkey=!F9;PttHotkey=?", "!F9", "?")] // the / key, typed by hand
     [DataRow("Mode=push-to-talk;Hotkey=;PttHotkey=MButton", "", "MButton")]
     public void EachModeGetsItsHotkey(string ini, string toggle, string talk)
     {

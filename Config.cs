@@ -172,7 +172,7 @@ internal sealed class Config
 
     private void LoadMainHotkeys()
     {
-        const string notThere = "?";
+        const string notThere = "(not there)"; // no hotkey can be this
         string hotkey = ReadIni("Hotkey", DefaultHotkey);
         string pttHotkey = ReadIni("PttHotkey", notThere);
         if (pttHotkey != notThere)
