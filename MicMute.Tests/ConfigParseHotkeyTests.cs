@@ -130,8 +130,8 @@ public class ConfigParseHotkeyTests
     [TestMethod]
     public void HotkeyToReadable_RendersMouseButtons()
     {
-        Assert.AreEqual("Mouse X1 (Back)", Config.HotkeyToReadable("XButton1"));
-        Assert.AreEqual("Mouse X2 (Forward)", Config.HotkeyToReadable("XButton2"));
+        Assert.AreEqual("Mouse Back", Config.HotkeyToReadable("XButton1"));
+        Assert.AreEqual("Mouse Forward", Config.HotkeyToReadable("XButton2"));
         Assert.AreEqual("Middle Click", Config.HotkeyToReadable("MButton"));
     }
 }

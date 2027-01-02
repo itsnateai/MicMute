@@ -231,6 +231,13 @@ internal static class DiagRender
         mode.DropDownItems.Add(new ToolStripMenuItem("Toggle") { Checked = true });
         mode.DropDownItems.Add(new ToolStripMenuItem("Push-to-Talk"));
         menu.Items.Add(mode);
+        var indicator = new ToolStripMenuItem("Status Indicator");
+        indicator.DropDownItems.Add(new ToolStripMenuItem("Show indicator while muted") { Checked = true });
+        indicator.DropDownItems.Add(new ToolStripMenuItem("Also show while live") { Enabled = false });
+        indicator.DropDownItems.Add(new ToolStripSeparator());
+        indicator.DropDownItems.Add(new ToolStripMenuItem("Move indicator…") { ShortcutKeyDisplayString = "Win+Ctrl+Shift+I" });
+        indicator.DropDown.Renderer = menu.Renderer;
+        menu.Items.Add(indicator);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(new ToolStripMenuItem("Settings…"));
         menu.Items.Add(new ToolStripMenuItem("Exit"));
@@ -238,6 +245,9 @@ internal static class DiagRender
         menu.Show(new Point(screen.WorkingArea.X + 20, screen.WorkingArea.Y + 20));
         Pump();
         var result = Capture(menu, Path.Combine(outDir, "Menu.png"));
+        indicator.ShowDropDown();
+        Pump();
+        Capture(indicator.DropDown, Path.Combine(outDir, "MenuSub.png"));
         menu.Close();
         return result;
     }

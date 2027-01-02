@@ -42,6 +42,7 @@ internal sealed class IndicatorForm : Form
     private bool _dragging;
     private Point _dragOffset;
     private bool _disposed;
+    private bool _redrawingForDpi;
 
     // Full-resolution icons for Indicator_Style=icon (reloaded on ApplyConfig).
     private Icon _iconMuted;
@@ -58,6 +59,9 @@ internal sealed class IndicatorForm : Form
 
     /// <summary>Profile the last edit-mode session saved its position under.</summary>
     public string LastSavedProfile { get; private set; }
+
+    /// <summary>Called after a right-click ended edit mode, which the tray app can't see otherwise.</summary>
+    public Action SavedByRightClick;
 
     public IndicatorForm(Config config)
     {
@@ -172,6 +176,17 @@ internal sealed class IndicatorForm : Form
         NativeMethods.SetWindowLongPtr(Handle, NativeMethods.GWL_EXSTYLE, ex);
     }
 
+    // Moving to a monitor with another scale changes DeviceDpi; draw again at the new size.
+    // Once only: the new size can push the window back across the border, and so on.
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        if (_redrawingForDpi) return;
+        _redrawingForDpi = true;
+        try { Render(); }
+        finally { _redrawingForDpi = false; }
+    }
+
     protected override void WndProc(ref Message m)
     {
         // Clicking the dot in edit mode must not pull focus from the game.
@@ -191,6 +206,7 @@ internal sealed class IndicatorForm : Form
         {
             // Right-click = done (same as pressing the edit hotkey again).
             ExitEditMode(save: true);
+            SavedByRightClick?.Invoke();
             return;
         }
         if (e.Button != MouseButtons.Left) return;
@@ -256,7 +272,7 @@ internal sealed class IndicatorForm : Form
     }
 
     /// <summary>
-    /// Returns the lowercase exe name of the foreground window, the default
+    /// Returns the exe name of the foreground window, the default
     /// profile for the desktop/shell, or null when the foreground is MicMute
     /// itself or the taskbar (tray menu open) — keep the previous profile then.
     /// </summary>

@@ -493,8 +493,8 @@ internal sealed class Config
         "LWIN" => "LWin",
         "RWIN" => "RWin",
         "MBUTTON" => "Middle Click",
-        "XBUTTON1" => "Mouse X1 (Back)",
-        "XBUTTON2" => "Mouse X2 (Forward)",
+        "XBUTTON1" => "Mouse Back",
+        "XBUTTON2" => "Mouse Forward",
         _ => key.ToUpperInvariant(),
     };
 

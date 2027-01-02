@@ -21,6 +21,7 @@ internal sealed class TrayApp : Form
     private readonly System.Windows.Forms.Timer _autoMuteTimer;
     private bool _autoMuteWarned;
     private uint _autoMuteWarnedTick;
+    private Func<uint?> _lastInputTick = () => NativeMethods.TryGetLastInputTick(out uint tick) ? tick : null; // replaced in tests
     private readonly OsdForm _osdForm;
     private readonly IndicatorForm _indicator;
 
@@ -200,6 +201,7 @@ internal sealed class TrayApp : Form
         // Theme/config load; kept in step with _muted via SyncTrayIcon.
         _indicator = new IndicatorForm(_config);
         _indicator.SetMuted(_muted);
+        _indicator.SavedByRightClick = OnIndicatorPositionSaved;
         UpdatePinnedBubble();
 
         // Flash timer (reusable, not started)
@@ -1150,7 +1152,7 @@ internal sealed class TrayApp : Form
                 return;
             }
 
-            if (!NativeMethods.TryGetLastInputTick(out uint lastInputTick))
+            if (_lastInputTick() is not uint lastInputTick)
                 return;
 
             uint nowTick = unchecked((uint)Environment.TickCount);
@@ -1219,7 +1221,7 @@ internal sealed class TrayApp : Form
             // there instead of the generic "invalid hotkey" message.
             string msg = Config.IsMouseHotkey(_config.Hotkey)
                 ? "Mouse buttons only work in Push-to-Talk mode.\n" +
-                  "Switch to Push-to-Talk, then bind the mouse button."
+                  "Switch back, or set a keyboard hotkey in Settings."
                 : "Invalid hotkey: " + _config.Hotkey + "\nFalling back to tray-only mode.";
             ShowTimedTooltip(msg, 5000);
             return;
@@ -1305,7 +1307,8 @@ internal sealed class TrayApp : Form
     {
         UnregisterIndicatorHotkey();
 
-        if (string.IsNullOrEmpty(_config.IndicatorEditHotkey))
+        // Off by default: don't take a combo from other apps for a feature that isn't used.
+        if (!_config.IndicatorEnabled || string.IsNullOrEmpty(_config.IndicatorEditHotkey))
             return;
 
         if (!Config.ParseHotkey(_config.IndicatorEditHotkey, out uint mods, out uint vk))
@@ -1345,12 +1348,20 @@ internal sealed class TrayApp : Form
             return;
         }
         _indicator.ToggleEditMode();
-        if (_indicator.EditMode)
-            ShowTimedTooltip("Drag the indicator. Press " + Config.HotkeyToReadable(_config.IndicatorEditHotkey) +
-                             " or right-click it to save\nPosition for: " + DescribeProfile(_indicator.CurrentProfile), 4000);
-        else
-            ShowTimedTooltip("Position saved for: " + DescribeProfile(_indicator.LastSavedProfile), 2500);
+        if (!_indicator.EditMode)
+        {
+            OnIndicatorPositionSaved();
+            return;
+        }
+        ShowTimedTooltip("Drag the indicator. Press " + Config.HotkeyToReadable(_config.IndicatorEditHotkey) +
+                         " or right-click it to save\nPosition for: " + DescribeProfile(_indicator.CurrentProfile), 4000);
         BuildTrayMenu();
+    }
+
+    private void OnIndicatorPositionSaved()
+    {
+        ShowTimedTooltip("Position saved for: " + DescribeProfile(_indicator.LastSavedProfile), 2500);
+        BuildTrayMenu(); // "Save position" is "Move indicator…" again
     }
 
     internal static string DescribeProfile(string profile) =>
@@ -1365,6 +1376,7 @@ internal sealed class TrayApp : Form
         if (!_config.Save())
             ShowTimedTooltip("Settings couldn't be saved.\nCheck permissions on MicMute.ini.", 4000);
         _indicator.ApplyConfig();
+        RegisterIndicatorHotkey();
         BuildTrayMenu();
     }
 
@@ -1772,6 +1784,8 @@ internal sealed class TrayApp : Form
             if (!SetMuteState(true, true))
                 Log.Warn("Prep-mute for PTT mode switch failed; sync timer will reconcile");
         }
+        // Before the two steps below: if one of them fails, its message must stay up.
+        ShowTimedTooltip("Mode: " + (newMode == "push-to-talk" ? "Push-to-Talk" : "Toggle"), 3000);
         RegisterMainHotkey();
         BuildTrayMenu();
         _tooltipDirty = true;
@@ -1781,9 +1795,6 @@ internal sealed class TrayApp : Form
 
         if (_config.SoundFeedback)
             PlayModeChirp(newMode, _config.SoundVolume);
-
-        string modeName = newMode == "push-to-talk" ? "Push-to-Talk" : "Toggle";
-        ShowTimedTooltip("Mode: " + modeName, 3000);
     }
 
     // ── Tray Menu ────────────────────────────────────────────────────────

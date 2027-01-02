@@ -127,9 +127,14 @@ internal sealed class SettingsDialog : Form
         _chkOsdWhileMuted = behavior.Check(Fields.Check("Keep the bubble on screen while muted"));
         _chkOsdWhileMuted.Checked = config.OsdWhileMuted;
 
-        _chkMuteLock = behavior.Check(Fields.Check("Mute Lock"));
+        _chkMuteLock = Fields.Check("Mute Lock");
         _chkMuteLock.Checked = config.MuteLock;
-        behavior.Hint("Reverts external mute changes within about a second.", indentPx: 14);
+        behavior.EdgeRow(_chkMuteLock, new Label
+        {
+            Text = "Reverts external mute changes within about a second.",
+            AutoSize = true,
+            ForeColor = UiTokens.HintColor,
+        });
 
         // Auto-mute row: checkbox (left) + "After (min):" label + numeric (right edge).
         _chkAutoMute = Fields.Check("Auto-mute when idle during a call");
@@ -139,7 +144,7 @@ internal sealed class SettingsDialog : Form
         behavior.EdgeRow(_chkAutoMute, UiLayout.LabelBefore("After (min):", _edtAutoMuteMinutes, dim: true));
         _chkAutoMuteSound = behavior.Check(Fields.Check("Play auto-mute warning and mute sounds"));
         _chkAutoMuteSound.Checked = config.AutoMuteSound;
-        behavior.Hint("Mutes after no keyboard or mouse input while a call app uses the mic.\nWarns 15 seconds first. Toggle mode only. It doesn't unmute automatically.", indentPx: 14);
+        behavior.Hint("Idle = no keyboard or mouse. Warns 15 seconds first. Toggle mode only.", indentPx: 14);
 
         _chkMiddleClick = behavior.Check(Fields.Check("Middle-click tray icon to toggle Toggle/PTT mode"));
         _chkMiddleClick.Checked = config.MiddleClickToggle;

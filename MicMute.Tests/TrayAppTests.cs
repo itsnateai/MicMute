@@ -53,6 +53,26 @@ public class TrayAppTests
         public string Tooltip => ((NotifyIcon)Get("_trayIcon")!).Text;
         public string Bubble => (string?)typeof(OsdForm).GetField("_customText", Any)!.GetValue(Get("_osdForm")) ?? "";
         public string Pinned => (string?)typeof(OsdForm).GetField("_pinnedText", Any)!.GetValue(Get("_osdForm")) ?? "";
+        public Config Settings => (Config)Get("_config")!;
+        public void SwitchMode(string mode) => Call("SetMode", mode);
+
+        public void IndicatorOption(Action<Config> change) => Call("SetIndicatorOption", change);
+        public void MoveIndicator() => Call("ToggleIndicatorEditMode");
+        public void RightClickIndicator() => typeof(IndicatorForm).GetMethod("OnMouseDown", Any)!
+            .Invoke(Get("_indicator"), [new MouseEventArgs(MouseButtons.Right, 1, 0, 0, 0)]);
+        public bool IndicatorHotkey => (bool)Get("_indicatorHotkeyRegistered")!;
+        public string[] IndicatorMenu => [.. ((ContextMenuStrip)Get("_trayMenu")!).Items.OfType<ToolStripMenuItem>()
+            .Single(i => i.Text == "Status Indicator").DropDownItems.OfType<ToolStripMenuItem>().Select(i => i.Text!)];
+
+        /// <summary>The auto-mute check, with the last key or mouse input this long ago.</summary>
+        public void IdleCheck(int idleSeconds, int sinceWarningSeconds = 0)
+        {
+            uint now = unchecked((uint)Environment.TickCount);
+            typeof(TrayApp).GetField("_lastInputTick", Any)!.SetValue(app, () => (uint?)unchecked(now - (uint)idleSeconds * 1000));
+            if (sinceWarningSeconds > 0)
+                typeof(TrayApp).GetField("_autoMuteWarnedTick", Any)!.SetValue(app, unchecked(now - (uint)sinceWarningSeconds * 1000));
+            Call("OnAutoMuteTick", null, EventArgs.Empty);
+        }
         public bool HotkeyPolling => Get("_pttUniversalTimer") is System.Windows.Forms.Timer { Enabled: true };
     }
 
@@ -1202,6 +1222,89 @@ public class TrayAppTests
             Assert.IsFalse(_a.Muted);
         });
     }
+
+    [TestMethod]
+    public void AnIdleCallIsWarnedFirstAndThenMuted() => Run("Mode=toggle;AutoMute_Enabled=1;AutoMute_Minutes=1;AutoMute_Sound=0", app =>
+    {
+        app.Windows.ActiveCaptureProcesses.Add("discord");
+        app.IdleCheck(40);
+        Assert.AreEqual("", app.Bubble, "too early to warn");
+        app.IdleCheck(46);
+        StringAssert.Contains(app.Bubble, "auto-mutes in 15 s");
+        app.IdleCheck(61, sinceWarningSeconds: 5);
+        Assert.IsFalse(_a.Muted, "the warning must last its full 15 seconds");
+        app.IdleCheck(62, sinceWarningSeconds: 16);
+        Assert.IsTrue(_a.Muted && app.IconMuted);
+        StringAssert.Contains(app.Bubble, "auto-muted");
+    });
+
+    [TestMethod]
+    public void MovingTheMouseAfterTheWarningKeepsTheMicLive() => Run("Mode=toggle;AutoMute_Enabled=1;AutoMute_Minutes=1;AutoMute_Sound=0", app =>
+    {
+        app.Windows.ActiveCaptureProcesses.Add("discord");
+        app.IdleCheck(46);
+        app.IdleCheck(1);
+        app.IdleCheck(62, sinceWarningSeconds: 16); // idle again: this one is a new warning
+        Assert.IsFalse(_a.Muted);
+    });
+
+    [TestMethod]
+    [DataRow("Mode=toggle;AutoMute_Enabled=0", "discord")]
+    [DataRow("Mode=push-to-talk;AutoMute_Enabled=1", "discord")]
+    [DataRow("Mode=toggle;AutoMute_Enabled=1", "obs64")]
+    public void AutoMuteStaysOutOfTheWay(string ini, string app_) => Run(ini + ";AutoMute_Minutes=1;AutoMute_Sound=0", app =>
+    {
+        app.Talk(keyDown: true);
+        app.Windows.ActiveCaptureProcesses.Add(app_);
+        app.IdleCheck(62);
+        app.IdleCheck(80, sinceWarningSeconds: 16);
+        Assert.IsFalse(_a.Muted);
+    });
+
+    [TestMethod]
+    public void TheIndicatorTakesItsHotkeyOnlyWhileItIsOn() => Run("Indicator_EditHotkey=#{hotkey}", app =>
+    {
+        Assert.IsFalse(app.IndicatorHotkey, "the indicator is off");
+        app.IndicatorOption(c => c.IndicatorEnabled = true);
+        Assert.IsTrue(app.IndicatorHotkey);
+        app.IndicatorOption(c => c.IndicatorEnabled = false);
+        Assert.IsFalse(app.IndicatorHotkey);
+    });
+
+    [TestMethod]
+    public void RightClickingTheIndicatorSavesAndTheMenuSaysSo() => Run("Indicator_Enabled=1;Indicator_EditHotkey=#{hotkey}", app =>
+    {
+        app.MoveIndicator();
+        CollectionAssert.Contains(app.IndicatorMenu, "Save position");
+        app.RightClickIndicator();
+        CollectionAssert.Contains(app.IndicatorMenu, "Move indicator…");
+        StringAssert.Contains(app.Bubble, "Position saved");
+    });
+
+    [TestMethod]
+    public void LeavingPushToTalkSaysThatAMouseButtonStopsWorking() => Run("Mode=push-to-talk", app =>
+    {
+        app.Settings.Hotkey = "XButton1";
+        app.SwitchMode("toggle");
+        StringAssert.Contains(app.Bubble, "Mouse buttons only work in Push-to-Talk mode");
+    });
+
+    [DllImport("user32.dll")]
+    private static extern nint SendMessage(nint hwnd, int message, nint wParam, ref NativeMethods.RECT suggested);
+
+    [TestMethod]
+    public void TheIndicatorIsRedrawnWhenItLandsOnAMonitorWithAnotherScale() => Run("Indicator_Enabled=1;Indicator_ShowWhenLive=1", app =>
+    {
+        using var indicator = new IndicatorForm(app.Settings);
+        indicator.SetMuted(true);
+        int Width() { NativeMethods.GetWindowRect(indicator.Handle, out var r); return r.Right - r.Left; }
+        int drawn = Width();
+        // WinForms gives the window the size Windows suggests; only a new drawing makes it fit the icon again.
+        var suggested = new NativeMethods.RECT { Left = 10, Top = 10, Right = 210, Bottom = 210 };
+        const int WM_DPICHANGED = 0x02E0;
+        SendMessage(indicator.Handle, WM_DPICHANGED, 144 | 144 << 16, ref suggested);
+        Assert.AreEqual(drawn, Width());
+    });
 }
 
 /// <summary>The same tests with mics whose open handles don't survive being unplugged.</summary>

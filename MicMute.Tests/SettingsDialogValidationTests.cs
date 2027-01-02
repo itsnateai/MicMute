@@ -83,6 +83,96 @@ public class SettingsDialogValidationTests
     }
 
     [TestMethod]
+    public void Help_CoversTheFeaturesInSettings()
+    {
+        string help = (string)typeof(HelpWindow).GetField("s_helpText",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetValue(null)!;
+        StringAssert.Contains(help, "mouse side button");
+        StringAssert.Contains(help, "Auto-mute when idle");
+    }
+
+    // The dialog laid out at its final size. Never shown, so it can't take the focus from whoever is at the PC.
+    private static void WithDialog(Config config, System.Action<SettingsDialog> test)
+    {
+        System.Exception? failure = null;
+        var thread = new System.Threading.Thread(() =>
+        {
+            try
+            {
+                using var dialog = new SettingsDialog(config, () => { });
+                _ = dialog.Handle;
+                // The app turns this off at startup; a test run doesn't, and then every line comes out taller.
+                foreach (var c in Descendants(dialog))
+                {
+                    if (c is System.Windows.Forms.Label l) l.UseCompatibleTextRendering = false;
+                    if (c is System.Windows.Forms.ButtonBase b) b.UseCompatibleTextRendering = false;
+                }
+                typeof(SettingsDialog).GetMethod("OnLoad", AnyInstance)!.Invoke(dialog, new object[] { System.EventArgs.Empty });
+                test(dialog);
+            }
+            catch (System.Exception ex) { failure = ex; }
+        }) { IsBackground = true };
+        thread.SetApartmentState(System.Threading.ApartmentState.STA);
+        thread.Start();
+        Assert.IsTrue(thread.Join(20_000), "timed out: a message box is probably waiting for an answer");
+        Assert.IsNull(failure, failure?.ToString());
+    }
+
+    private const System.Reflection.BindingFlags AnyInstance = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+
+    private static Config NewConfig(string mode) =>
+        new(System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"micmute-test-{System.Guid.NewGuid():N}.ini")) { Mode = mode };
+
+    [TestMethod]
+    [DataRow("toggle")]
+    [DataRow("push-to-talk")]
+    public void Settings_FitsA1080pScreenAt150Percent(string mode) => WithDialog(NewConfig(mode), dialog =>
+    {
+        // 1080 pixels at 150% are 720, and the taskbar takes 48 of them.
+        int height = dialog.Height * 96 / dialog.DeviceDpi;
+        Assert.IsTrue(height <= 720 - 48, $"Settings is {height} high, so Save ends up under the taskbar.");
+    });
+
+    [TestMethod]
+    [DataRow(System.Windows.Forms.MouseButtons.XButton1, "XButton1")]
+    [DataRow(System.Windows.Forms.MouseButtons.XButton2, "XButton2")]
+    [DataRow(System.Windows.Forms.MouseButtons.Middle, "MButton")]
+    public void InPushToTalkTheHotkeyBoxTakesAMouseButton(System.Windows.Forms.MouseButtons button, string saved)
+    {
+        var config = NewConfig("push-to-talk");
+        WithDialog(config, dialog =>
+        {
+            var box = Descendants(dialog).OfType<System.Windows.Forms.Label>().Single(l => l.Text == "Toggle Mute")
+                .Parent!.Controls.OfType<System.Windows.Forms.TextBox>().Single();
+            void Raise(string handler, System.EventArgs e) =>
+                typeof(System.Windows.Forms.Control).GetMethod(handler, AnyInstance)!.Invoke(box, new object[] { e });
+            Raise("OnEnter", System.EventArgs.Empty);
+            Raise("OnMouseDown", new System.Windows.Forms.MouseEventArgs(button, 1, 5, 5, 0));
+            Raise("OnLeave", System.EventArgs.Empty);
+
+            Assert.AreEqual(Config.HotkeyToReadable(saved), box.Text);
+            int width = System.Windows.Forms.TextRenderer.MeasureText(box.Text, box.Font, System.Drawing.Size.Empty,
+                System.Windows.Forms.TextFormatFlags.NoPadding | System.Windows.Forms.TextFormatFlags.SingleLine).Width;
+            Assert.IsTrue(width + 4 <= box.ClientSize.Width, $"'{box.Text}' is {width}px wide, the box only {box.ClientSize.Width}px.");
+
+            Assert.IsTrue((bool)typeof(SettingsDialog).GetMethod("ValidateHotkeysBeforeApply", AnyInstance)!.Invoke(dialog, null)!,
+                "Save must accept it");
+            config.Hotkey = (string)typeof(SettingsDialog).GetField("_capturedMainHK", AnyInstance)!.GetValue(dialog)!;
+        });
+
+        string path = (string)typeof(Config).GetField("_iniPath", AnyInstance)!.GetValue(config)!;
+        try
+        {
+            Assert.IsTrue(config.Save());
+            var reloaded = new Config(path);
+            reloaded.Load();
+            Assert.AreEqual(saved, reloaded.Hotkey);
+            Assert.IsTrue(Config.ParseHotkey(reloaded.Hotkey, out _, out uint vk, allowBare: true) && Config.IsMouseVk(vk));
+        }
+        finally { System.IO.File.Delete(path); }
+    }
+
+    [TestMethod]
     public void Settings_OpensCenteredAtItsFinalSize()
     {
         // WinForms centers with the size the window has before OnLoad fits it to its content, so at

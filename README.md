@@ -130,7 +130,7 @@ DeafenHotkey=
 | `MuteLock` | `0` | Revert external mute changes within about a second |
 | `AutoMute_Enabled` | `0` | Auto-mute after idle minutes while a call app uses the mic (toggle mode only) |
 | `AutoMute_Minutes` | `2` | Idle minutes before auto-mute (1-120) |
-| `AutoMute_Apps` | *(see INI)* | Semicolon-separated call-app names that arm auto-mute |
+| `AutoMute_Apps` | *(see INI)* | Comma-separated call-app names that arm auto-mute |
 | `AutoMute_Sound` | `1` | Play the warning and mute sounds for auto-mute |
 | `Indicator_Enabled` | `0` | Show the always-on status indicator |
 | `Indicator_ShowWhenLive` | `0` | Keep the indicator visible while the mic is live (not only when muted) |
