@@ -17,6 +17,9 @@ internal static class Tones
     public static void PlayTone(uint frequency, int durationMs, int volumePercent) =>
         PlayFromMemory(BuildTone(frequency, durationMs, volumePercent));
 
+    /// <summary>Play a prebuilt 16-bit PCM WAV buffer (used by AutoMuteSounds).</summary>
+    internal static bool PlayBuffer(byte[] wav) => PlayFromMemory(wav);
+
     /// <summary>Play a .wav at the given volume. False if Windows couldn't play it.</summary>
     public static bool PlayFile(string path, int volumePercent)
     {

@@ -53,6 +53,8 @@ internal sealed class FakeWindows(params FakeMic[] mics) : IMicSystem, IMicSessi
     public string Default = mics.Length > 0 ? mics[0].Id : "";
     public string Calls = mics.Length > 0 ? mics[0].Id : "";
     public bool Down, SpeakersMuted, CannotTellIfActive;
+    /// <summary>Process names reported as actively capturing (for idle auto-mute tests).</summary>
+    public List<string> ActiveCaptureProcesses = new();
 
     private FakeMic? Find(string id) => mics.FirstOrDefault(m => m.Id == id);
     public IMicSession Open() => Down ? null! : this;
@@ -72,6 +74,7 @@ internal sealed class FakeWindows(params FakeMic[] mics) : IMicSystem, IMicSessi
     public void Dispose() { }
     public bool GetSpeakerMute() => SpeakersMuted;
     public bool SetSpeakerMute(bool muted) { SpeakersMuted = muted; return true; }
+    public List<string> GetActiveCaptureProcessNames() => new(ActiveCaptureProcesses);
 
     private sealed class Handle : IMicHandle
     {

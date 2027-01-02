@@ -4,6 +4,11 @@
 
 All notable changes to MicMute are documented here.
 
+## [2.6.0] - 2027-01-01
+
+### Added
+- **Idle auto-mute during calls.** Optionally mute your mic after a set number of minutes with no keyboard or mouse input while a call app (Discord, Teams, Zoom, Slack, a browser, and others) is actively using it. A warning sound and on-screen notice come 15 seconds first, so you can move the mouse to stay live. Toggle mode only; it never unmutes automatically. Off by default — turn it on in Settings… → Behavior, where you can also set the idle minutes (1–120) and whether the warning/mute sounds play. The call-app allow-list can be edited in `MicMute.ini` (`AutoMute_Apps`). Inspired by [@WolverStones](https://github.com/WolverStones)' MicMute fork — thanks for the idea and the clean implementation.
+
 ## [2.4.5] - 2027-01-01
 
 ### Fixed
