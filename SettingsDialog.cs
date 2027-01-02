@@ -627,7 +627,7 @@ internal sealed class SettingsDialog : Form
         }
 
         // Shared rejection animation for bindings that only work in Push-to-Talk
-        // mode (bare modifiers and mouse buttons). Briefly tints the cell red with
+        // mode (single keys and mouse buttons). Briefly tints the cell red with
         // a message, then restores it. Routing both the keyboard and mouse reject
         // paths through one helper keeps a single, leak-safe timer lifecycle
         // (stop → untrack → dispose) instead of duplicating it per input type.
@@ -744,6 +744,12 @@ internal sealed class SettingsDialog : Form
             string keyName = Config.KeyCodeToName(e.KeyCode);
             if (string.IsNullOrEmpty(keyName)) return;
 
+            // A single key, other than F1-F24: refused here like a mouse button, not by a popup on Save.
+            if (!Config.ParseHotkey(prefix + keyName, out _, out _, allowBare: bare))
+            {
+                RejectNeedsPtt();
+                return;
+            }
             setCaptured(prefix + keyName);
             Refresh();
         };
