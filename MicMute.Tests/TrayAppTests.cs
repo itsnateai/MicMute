@@ -1292,6 +1292,19 @@ public class TrayAppTests
     });
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void APositionThatCantBeSavedIsNotCalledSaved(bool rightClick) => Run("Indicator_Enabled=1", app =>
+    {
+        typeof(Config).GetField("_iniPath", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(app.Settings, Path.Combine(Environment.ProcessPath!, "MicMute.ini")); // inside a file: can't exist
+        app.MoveIndicator();
+        if (rightClick) app.RightClickIndicator(); else app.MoveIndicator();
+        StringAssert.Contains(app.Bubble, "couldn't be saved");
+        CollectionAssert.Contains(app.IndicatorMenu, "Move indicator…");
+    });
+
+    [TestMethod]
     public void LeavingPushToTalkSaysThatAMouseButtonStopsWorking() => Run("Mode=push-to-talk", app =>
     {
         app.Settings.Hotkey = "XButton1";

@@ -1360,7 +1360,10 @@ internal sealed class TrayApp : Form
 
     private void OnIndicatorPositionSaved()
     {
-        ShowTimedTooltip("Position saved for: " + DescribeProfile(_indicator.LastSavedProfile), 2500);
+        if (_indicator.LastSaveWorked)
+            ShowTimedTooltip("Position saved for: " + DescribeProfile(_indicator.LastSavedProfile), 2500);
+        else
+            ShowTimedTooltip("Indicator moved, but its position couldn't be saved.\nCheck permissions on MicMute.ini.", 4000);
         BuildTrayMenu(); // "Save position" is "Move indicator…" again
     }
 

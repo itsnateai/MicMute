@@ -60,6 +60,9 @@ internal sealed class IndicatorForm : Form
     /// <summary>Profile the last edit-mode session saved its position under.</summary>
     public string LastSavedProfile { get; private set; }
 
+    /// <summary>False if that position couldn't be written, so it is lost on exit.</summary>
+    public bool LastSaveWorked { get; private set; }
+
     /// <summary>Called after a right-click ended edit mode, which the tray app can't see otherwise.</summary>
     public Action SavedByRightClick;
 
@@ -161,7 +164,8 @@ internal sealed class IndicatorForm : Form
             _config.IndicatorPositions.TryAdd(Config.IndicatorDefaultProfile, _pos);
             LastSavedProfile = _editProfile;
             _profile = _editProfile;
-            if (!_config.Save())
+            LastSaveWorked = _config.Save();
+            if (!LastSaveWorked)
                 Log.Warn("Indicator: position couldn't be saved");
         }
         _editProfile = null;
