@@ -16,6 +16,9 @@ All notable changes to MicMute are documented here.
 ### Changed
 - **The on-screen display no longer steals focus from full-screen apps.** It's now shown as a true non-activating overlay (`WS_EX_NOACTIVATE` + `ShowWindow`/`SetWindowPos` instead of `Form.Show()` with `TopMost`), so a full-screen or borderless game no longer flickers on focus loss when the bubble appears. Inspired by [@WolverStones](https://github.com/WolverStones)' MicMute fork.
 
+### Fixed
+- **You can read why a hotkey was refused.** The message in the Settings hotkey box was too long and got cut off. It now says "Push-to-Talk only".
+
 ## [2.4.5] - 2027-01-01
 
 ### Fixed

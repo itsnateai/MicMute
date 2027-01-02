@@ -283,7 +283,7 @@ internal sealed class IndicatorForm : Form
             try
             {
                 using var proc = System.Diagnostics.Process.GetProcessById((int)pid);
-                _cachedExe = proc.ProcessName.ToLowerInvariant() + ".exe";
+                _cachedExe = proc.ProcessName + ".exe";
             }
             catch
             {

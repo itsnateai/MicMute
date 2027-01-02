@@ -1353,8 +1353,11 @@ internal sealed class TrayApp : Form
         BuildTrayMenu();
     }
 
-    private static string DescribeProfile(string profile) =>
-        profile == Config.IndicatorDefaultProfile ? "default (all apps)" : profile;
+    internal static string DescribeProfile(string profile) =>
+        profile == Config.IndicatorDefaultProfile ? "default (all apps)"
+            // "WindowsTerminal.exe" -> "Windows Terminal"
+            : System.Text.RegularExpressions.Regex.Replace(
+                Path.GetFileNameWithoutExtension(profile), "(?<=[a-z])(?=[A-Z])", " ");
 
     private void SetIndicatorOption(Action<Config> change)
     {

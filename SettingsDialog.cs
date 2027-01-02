@@ -586,11 +586,10 @@ internal sealed class SettingsDialog : Form
         // a message, then restores it. Routing both the keyboard and mouse reject
         // paths through one helper keeps a single, leak-safe timer lifecycle
         // (stop → untrack → dispose) instead of duplicating it per input type.
-        void RejectNeedsPtt(string message)
+        void RejectNeedsPtt()
         {
             display.BackColor = UiTokens.ErrorTint;
-            string prevText = display.Text;
-            display.Text = message;
+            display.Text = "Push-to-Talk only"; // the box is narrow: a longer text is cut off
             // Cancel any in-flight rejection animation on THIS cell before starting
             // a new one (rapid mashing otherwise stacks ticking timers).
             if (rowRejectTimer != null)
@@ -623,8 +622,7 @@ internal sealed class SettingsDialog : Form
                     rowRejectTimer = null;
                 if (display.IsDisposed || !captureMode)
                     return;
-                display.Text = prevText;
-                display.BackColor = UiTokens.FocusYellow;
+                Refresh(); // not the text from before: on a second press that was the message itself
             };
             rejectTimer.Start();
         }
@@ -667,7 +665,7 @@ internal sealed class SettingsDialog : Form
             {
                 if (!bare)
                 {
-                    RejectNeedsPtt("Bare modifiers need Push-to-Talk mode");
+                    RejectNeedsPtt();
                     return;
                 }
                 const int VK_RSHIFT = 0xA1, VK_RCONTROL = 0xA3, VK_RMENU = 0xA5;
@@ -725,7 +723,7 @@ internal sealed class SettingsDialog : Form
             // mirroring the bare-modifier rule.
             if (!bareKeysAllowed())
             {
-                RejectNeedsPtt("Mouse buttons need Push-to-Talk mode");
+                RejectNeedsPtt();
                 return;
             }
             setCaptured(name);
