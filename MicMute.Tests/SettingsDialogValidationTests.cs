@@ -142,7 +142,7 @@ public class SettingsDialogValidationTests
         var config = NewConfig("push-to-talk");
         WithDialog(config, dialog =>
         {
-            var box = Descendants(dialog).OfType<System.Windows.Forms.Label>().Single(l => l.Text == "Toggle Mute")
+            var box = Descendants(dialog).OfType<System.Windows.Forms.Label>().Single(l => l.Text == "Push to Talk")
                 .Parent!.Controls.OfType<System.Windows.Forms.TextBox>().Single();
             void Raise(string handler, System.EventArgs e) =>
                 typeof(System.Windows.Forms.Control).GetMethod(handler, AnyInstance)!.Invoke(box, new object[] { e });

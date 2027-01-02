@@ -1776,6 +1776,7 @@ internal sealed class TrayApp : Form
         }
 
         _config.Mode = newMode;
+        _settingsDialog?.ShowMode(newMode);
         if (newMode == "push-to-talk")
         {
             // Best-effort prep-mute on mode switch — a silent failure here
@@ -2111,6 +2112,12 @@ internal sealed class TrayApp : Form
 
     private void OnSettingsApplied()
     {
+        // First: a theme change below restarts the app, and a mic held open by a tray click has to
+        // be muted while SetMode can still see that it was.
+        string mode = _settingsDialog?.SelectedMode ?? _config.Mode;
+        if (mode != _config.Mode)
+            SetMode(mode);
+
         // Theme is restart-to-apply (static GDI caches in OsdForm and
         // MenuRenderer captured Theme.* at first class load and can't be
         // invalidated without a process restart). If the new pref resolves

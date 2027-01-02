@@ -37,9 +37,9 @@ Red tray icon = mic is muted
 
 Toggle (default): Press the hotkey once to mute, press again to unmute.
 
-Push-to-Talk: Hold the hotkey to unmute. Releasing it mutes you again. Useful for noisy environments where you only want to be heard while actively speaking. Your talk key can also be a mouse side button or the middle button: switch to Push-to-Talk first, then open Settings, click the Toggle Mute box and press the button.
+Push-to-Talk: Hold the hotkey to unmute. Releasing it mutes you again. Useful for noisy environments where you only want to be heard while actively speaking. Your talk key can also be a mouse side button or the middle button: in Settings, set Mode to Push-to-Talk, then click the Push to Talk box and press the button.
 
-Switch modes via the tray menu (Mode → Toggle / Push-to-Talk), or enable ""Middle-click tray icon to toggle"" in Settings to quickly swap between them.
+Switch modes in Settings or the tray menu (Mode → Toggle / Push-to-Talk), or enable ""Middle-click tray icon to toggle"" in Settings to quickly swap between them.
 
 ——— DEAFEN MODE ———————————————————
 

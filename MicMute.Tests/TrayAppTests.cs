@@ -54,6 +54,16 @@ public class TrayAppTests
         public string Bubble => (string?)typeof(OsdForm).GetField("_customText", Any)!.GetValue(Get("_osdForm")) ?? "";
         public string Pinned => (string?)typeof(OsdForm).GetField("_pinnedText", Any)!.GetValue(Get("_osdForm")) ?? "";
         public Config Settings => (Config)Get("_config")!;
+
+        // The real Settings window, opened the way the tray menu does it.
+        public SettingsDialog Dialog => (SettingsDialog)Get("_settingsDialog")!;
+        public void OpenSettings() { Call("ShowSettingsDialog"); Application.DoEvents(); }
+        public void ApplySettings() => typeof(SettingsDialog).GetMethod("ApplySettings", Any)!.Invoke(Dialog, null);
+        public bool Recording => typeof(SettingsDialog).GetField("_capturingCancel", Any)!.GetValue(Dialog) != null;
+        public ComboBox ModeBox => (ComboBox)typeof(SettingsDialog).GetField("_ddlMode", Any)!.GetValue(Dialog)!;
+        public TextBox HotkeyBox(string label) => All(Dialog).OfType<Label>().Single(l => l.Text == label).Parent!.Controls.OfType<TextBox>().Single();
+        public static void Raise(Control on, string handler, EventArgs e) => typeof(Control).GetMethod(handler, Any)!.Invoke(on, [e]);
+        private static IEnumerable<Control> All(Control root) => root.Controls.Cast<Control>().SelectMany(c => All(c).Prepend(c));
         public void SwitchMode(string mode) => Call("SetMode", mode);
 
         public void IndicatorOption(Action<Config> change) => Call("SetIndicatorOption", change);
@@ -1289,6 +1299,73 @@ public class TrayAppTests
         StringAssert.Contains(app.Bubble, "Mouse buttons only work in Push-to-Talk mode");
     });
 
+    [TestMethod]
+    public void SettingsDoesNotOpenRecordingAHotkey() => Run("Mode=toggle", app =>
+    {
+        app.OpenSettings();
+        Assert.IsFalse(app.Recording, "the next key combo pressed would become the hotkey");
+        Assert.IsNull(app.Dialog.ActiveControl, "a mouse wheel or a letter must not change a setting either");
+        app.OpenSettings(); // again, while it is open
+        Assert.IsNull(app.Dialog.ActiveControl);
+        App.Raise(app.HotkeyBox("Toggle Mute"), "OnClick", EventArgs.Empty);
+        Assert.IsTrue(app.Recording, "a click still starts it");
+    });
+
+    [TestMethod]
+    public void PushToTalkOnAMouseButtonCanBeSetUpInSettings() => Run("Mode=toggle", app =>
+    {
+        app.OpenSettings();
+        app.ModeBox.SelectedItem = "Push-to-Talk";
+        Assert.IsTrue(app.Settings.Mode == "toggle" && !_a.Muted, "nothing changes before Save or Apply");
+        var box = app.HotkeyBox("Push to Talk");
+        App.Raise(box, "OnClick", EventArgs.Empty);
+        App.Raise(box, "OnMouseDown", new MouseEventArgs(MouseButtons.XButton1, 1, 5, 5, 0));
+        Assert.AreEqual("Mouse Back", box.Text);
+
+        app.ApplySettings();
+        Assert.AreEqual("push-to-talk", app.Settings.Mode);
+        Assert.AreEqual("XButton1", app.Settings.Hotkey);
+        Assert.IsTrue(_a.Muted && app.IconMuted, "Push-to-Talk mutes until the key is held");
+        Assert.IsTrue(app.HotkeyPolling, "the mouse button must be live straight away");
+        Assert.AreEqual("Mode: Push-to-Talk", app.Bubble);
+        var saved = new Config((string)typeof(Config).GetField("_iniPath", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(app.Settings)!);
+        saved.Load();
+        Assert.AreEqual("push-to-talk XButton1", saved.Mode + " " + saved.Hotkey);
+    });
+
+    [TestMethod]
+    public void ClosingSettingsWithoutSavingKeepsTheMode() => Run("Mode=toggle", app =>
+    {
+        app.OpenSettings();
+        app.ModeBox.SelectedItem = "Push-to-Talk";
+        app.Dialog.Close();
+        Assert.IsTrue(app.Settings.Mode == "toggle" && !_a.Muted);
+    });
+
+    [TestMethod]
+    public void AModeSwitchFromTheTrayIsNotUndoneByOpenSettings() => Run("Mode=toggle", app =>
+    {
+        app.OpenSettings();
+        app.SwitchMode("push-to-talk");
+        Assert.AreEqual("Push-to-Talk", app.ModeBox.SelectedItem);
+        app.ApplySettings();
+        Assert.AreEqual("push-to-talk", app.Settings.Mode);
+    });
+
+    [TestMethod]
+    public void GoingBackToToggleInSettingsLeavesTheMicOff() => Run("Mode=push-to-talk", app =>
+    {
+        Assert.IsTrue(_a.Muted);
+        app.LeftClick(); // sticky: held open
+        Assert.IsFalse(_a.Muted);
+        app.OpenSettings();
+        app.ModeBox.SelectedItem = "Toggle";
+        app.ApplySettings();
+        Assert.AreEqual("toggle", app.Settings.Mode);
+        Assert.IsTrue(_a.Muted && app.IconMuted, "the same as switching from the tray menu");
+        Assert.AreEqual("", app.Pinned);
+    });
+
     [DllImport("user32.dll")]
     private static extern nint SendMessage(nint hwnd, int message, nint wParam, ref NativeMethods.RECT suggested);
 
@@ -1305,6 +1382,61 @@ public class TrayAppTests
         SendMessage(indicator.Handle, WM_DPICHANGED, 144 | 144 << 16, ref suggested);
         Assert.AreEqual(drawn, Width());
     });
+
+    [DllImport("user32.dll")]
+    private static extern int GetGuiResources(nint process, int kind);
+
+    // Without a garbage collection first: what is only cleaned up by one counts as a leak here.
+    private static (int Drawing, int Windows, int Handles) InUse()
+    {
+        using var me = System.Diagnostics.Process.GetCurrentProcess();
+        return (GetGuiResources(me.Handle, 0), GetGuiResources(me.Handle, 1), me.HandleCount);
+    }
+
+    [TestMethod]
+    [DataRow("indicator", 60)]
+    [DataRow("moving the indicator", 60)]
+    [DataRow("indicator on another monitor", 60)]
+    [DataRow("auto-mute", 60)]
+    [DataRow("mode", 60)]
+    public void UsingItManyTimesLeaksNothing(string feature, int times)
+    {
+        if (HandlesDieWhenUnplugged) return; // nothing is unplugged here, so once is enough
+        Run("Mode=toggle;Indicator_Enabled=1;AutoMute_Enabled=1;AutoMute_Minutes=1;AutoMute_Sound=0", app =>
+        {
+            app.Windows.ActiveCaptureProcesses.Add("discord");
+            using var other = new IndicatorForm(app.Settings);
+            Action once = feature switch
+            {
+                "indicator" => () =>
+                {
+                    app.Press(); // muted: shown, with the on-screen bubble
+                    app.IndicatorOption(c => c.IndicatorStyle = c.IndicatorStyle == "icon" ? "dot" : "icon");
+                    app.Press();
+                    app.IndicatorOption(c => c.IndicatorShowWhenLive = !c.IndicatorShowWhenLive);
+                },
+                "moving the indicator" => () => { app.MoveIndicator(); app.RightClickIndicator(); app.MoveIndicator(); app.MoveIndicator(); },
+                "indicator on another monitor" => () =>
+                {
+                    var suggested = new NativeMethods.RECT { Left = 10, Top = 10, Right = 60, Bottom = 60 };
+                    SendMessage(other.Handle, 0x02E0, 144 | 144 << 16, ref suggested);
+                    SendMessage(other.Handle, 0x02E0, 96 | 96 << 16, ref suggested);
+                },
+                "auto-mute" => () => { app.IdleCheck(46); app.IdleCheck(62, sinceWarningSeconds: 16); Assert.IsTrue(_a.Muted); app.Press(); },
+                _ => () => { app.SwitchMode("push-to-talk"); app.SwitchMode("toggle"); app.Press(); },
+            };
+            void Do(int n) { for (int i = 0; i < n; i++) { once(); Application.DoEvents(); } }
+
+            Do(5); // fonts, caches and code that load once
+            var before = InUse();
+            Do(times);
+            var after = InUse();
+            string counts = $"{feature} x{times}: drawing objects {before.Drawing} -> {after.Drawing}, windows {before.Windows} -> {after.Windows}, handles {before.Handles} -> {after.Handles}";
+            Console.WriteLine(counts);
+            int allowed = 10; // Windows itself varies by a few
+            Assert.IsTrue(after.Drawing - before.Drawing < allowed && after.Windows - before.Windows < allowed && after.Handles - before.Handles < allowed, counts);
+        });
+    }
 }
 
 /// <summary>The same tests with mics whose open handles don't survive being unplugged.</summary>

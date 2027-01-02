@@ -7,9 +7,10 @@ All notable changes to MicMute are documented here.
 ## [2.5.0] - 2027-01-01
 
 ### Added
-- **Push-to-talk on a mouse button.** In Push-to-Talk mode you can now use a mouse side button (back or forward) or the middle button as your talk key — the way many people already set up Discord. Open Settings → Hotkeys, click the hotkey box, and press the mouse button. Mouse buttons work for Push-to-Talk only, not for toggle or deafen, because Windows can't deliver them as an ordinary hotkey. In some full-screen games that read the mouse directly the side buttons may not be seen.
+- **Push-to-talk on a mouse button.** In Push-to-Talk mode you can now use a mouse side button (back or forward) or the middle button as your talk key — the way many people already set up Discord. In Settings, set Mode to Push-to-Talk, click the Push to Talk box, and press the mouse button. Mouse buttons work for Push-to-Talk only, not for toggle or deafen, because Windows can't deliver them as an ordinary hotkey. In some full-screen games that read the mouse directly the side buttons may not be seen.
 
   *Mouse-button push-to-talk was inspired by [@MagmaBlock's fork of MicMute](https://github.com/MagmaBlock/MicMute).*
+- **Choose the mode in Settings.** Toggle or Push-to-Talk is now at the top of Settings too, not only in the tray menu.
 - **Idle auto-mute during calls.** Optionally mute your mic after a set number of minutes with no keyboard or mouse input while a call app (Discord, Teams, Zoom, Slack, a browser, and others) is actively using it. A warning sound and on-screen notice come 15 seconds first, so you can move the mouse to stay live. Toggle mode only; it never unmutes automatically. Off by default — turn it on in Settings… → Behavior, where you can also set the idle minutes (1–120) and whether the warning/mute sounds play. The call-app allow-list can be edited in `MicMute.ini` (`AutoMute_Apps`). Inspired by [@WolverStones](https://github.com/WolverStones)' MicMute fork — thanks for the idea and the clean implementation.
 - **Always-on status indicator.** A small mic icon (or a plain coloured dot) that stays on top of whatever is in front — games included — so you can always see at a glance whether your mic is muted. It's click-through and never steals focus, hidden while you're live unless you ask otherwise, and its position is remembered separately for each app so it can sit clear of each game's on-screen display. **Off by default** — turn it on (and pick icon or dot, also-show-while-live, or move it) from the tray menu's **Status Indicator** submenu. Move it with the submenu or the edit hotkey (default `Win+Ctrl+Shift+I`) — drag it, then right-click or press the hotkey again to save. Inspired by [@WolverStones](https://github.com/WolverStones)' MicMute fork — thanks for the idea and the layered-window implementation.
 
@@ -18,6 +19,7 @@ All notable changes to MicMute are documented here.
 
 ### Fixed
 - **You can read why a hotkey was refused.** The message in the Settings hotkey box was too long and got cut off. It now says "Push-to-Talk only".
+- **Settings no longer opens with the hotkey box already recording,** where the next key combo you pressed became your hotkey. Click the box to change it.
 
 ## [2.4.5] - 2027-01-01
 
